@@ -397,6 +397,8 @@ The default build targets the current Mac. Settings and cache are stored in
 The OAuth token is stored in the configuration file. This minimal port keeps the
 original window controls; native media keys and Now Playing integration are not
 implemented. Closing the window exits the application; minimize it to keep playing.
+While the application window is active, Space toggles playback regardless of widget
+focus, including text fields. Holding Space toggles only once; it does not insert spaces.
 The platform adapter and bundle script are adapted from `rnikitin/yamusic-rs`.
 
 #### Если Skia не скачивается

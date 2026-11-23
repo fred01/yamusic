@@ -1973,7 +1973,18 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     ui.window().on_winit_window_event(|_w, ev| {
         use slint::winit_030::EventResult;
         use winit::event::{ElementState, MouseButton, WindowEvent};
+        use winit::keyboard::{KeyCode, PhysicalKey};
         match ev {
+            WindowEvent::KeyboardInput { event, is_synthetic, .. }
+                if event.physical_key == PhysicalKey::Code(KeyCode::Space) =>
+            {
+                if !is_synthetic && event.state == ElementState::Pressed && !event.repeat
+                    && _w.with_winit_window(|w| w.has_focus()).unwrap_or(false)
+                {
+                    with_ctx(|c| c.ui().global::<App>().invoke_play_pause());
+                }
+                EventResult::PreventDefault
+            }
             #[cfg(target_os = "linux")]
             WindowEvent::CursorMoved { position, .. } => {
                 let p = position.to_logical::<f32>(_w.scale_factor() as f64);
