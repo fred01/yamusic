@@ -1,3 +1,8 @@
+> **Personal macOS port:** this branch adds a minimal macOS adapter and a yellow-note
+> app icon to upstream 1.1.5. Apple Silicon playback has been tested locally.
+> See [macOS build instructions](#macos-local-experimental-build) below.
+> Upstream documentation follows; upstream release downloads do not include this build.
+
 <div align="center">
 
 <img src="docs/logo.png" width="96" height="96" alt="">
@@ -375,6 +380,24 @@ sudo pacman -S --needed base-devel alsa-lib fontconfig freetype2 wayland libxkbc
 ([cargo-deb](https://github.com/kornelski/cargo-deb)), `cargo generate-rpm`
 ([cargo-generate-rpm](https://github.com/cat-in-136/cargo-generate-rpm)) и `tools/appimage.sh`.
 Релизы собираются на Ubuntu 22.04: собранное на более новой системе потребует её версию glibc.
+
+#### macOS (local experimental build)
+
+This branch builds upstream 1.1.5 for macOS without changing the audio engine.
+Install Rust 1.92+ and Xcode Command Line Tools, then run:
+
+```bash
+source "$HOME/.cargo/env"
+bash tools/make_app.sh
+open "target/release/Яндекс Музыка RS.app"
+```
+
+The default build targets the current Mac. Settings and cache are stored in
+`~/Library/Application Support/yamusic-rs`; downloads go to `~/Music`.
+The OAuth token is stored in the configuration file. This minimal port keeps the
+original window controls; native media keys and Now Playing integration are not
+implemented. Closing the window exits the application; minimize it to keep playing.
+The platform adapter and bundle script are adapted from `rnikitin/yamusic-rs`.
 
 #### Если Skia не скачивается
 

@@ -1958,6 +1958,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
         sys::on_wake(move || {
             let _ = weak.upgrade_in_event_loop(|ui| reveal(&ui));
         });
+        #[cfg(target_os = "linux")]
         install_mpris(&ui, &player);
     }
     // Alt+F4 и закрытие из панели задач: Slint сам только прячет окно, а процесс остаётся жить.
