@@ -1,18 +1,34 @@
 // Общее состояние интерфейса (глобал App), структуры строк и карточек, переводы (T).
 // Rust пишет сюда данные и подписывается на колбэки.
 
-export enum Page { wave, search, trends, concerts, nonmusic, collection, list, artist, artists, settings, grid, chart, history }
+export enum Page { wave, search, trends, concerts, nonmusic, collection, list, artist, artists, settings, grid, chart, history, landing }
+
+// Строка окна «Горячие клавиши»: подпись и клавиши по ячейкам («—» — пусто).
+export struct ShortcutItem {
+    title: string,
+    keys: [string],
+}
 
 export struct TrackItem {
+    id: string,
     title: string,
     version: string,
     artists: string,
     duration: string,
     cover: image,
-    liked: bool,
     explicit: bool,
     available: bool,
     artist-names: [string],
+    // Альбом из нескольких дисков: сколько заголовков «Диск N» выше строки (на столько строк
+    // она ниже) и номер трека внутри диска; 0 — номер по порядку списка.
+    shift: int,
+    num: int,
+}
+
+// Заголовок «Диск N» («Сезон N» у подкаста) в списке альбома: место среди строк и текст.
+export struct DiskRow {
+    slot: int,
+    text: string,
 }
 
 export struct PinItem {
@@ -114,6 +130,8 @@ export struct LBlock {
     button-fg: color,
     ink: color,
     ad: bool,
+    // OVERVIEW: сколько строк описания видно до «Далее».
+    lines: int,
 }
 
 export struct LyricLine {
@@ -126,6 +144,19 @@ export struct MenuEntry {
     text: string,
     icon: image,
     submenu: bool,
+    checked: bool,
+}
+
+export struct WaveOption {
+    name: string,
+    image: image,
+    selected: bool,
+}
+
+// Группа настроек «Моей волны»: «По характеру», «Под настроение», «По языку».
+export struct WaveSettingGroup {
+    name: string,
+    options: [WaveOption],
 }
 
 export struct WheelEntry {
@@ -133,6 +164,7 @@ export struct WheelEntry {
     description: string,
     cover: image,
     round: bool,
+    control-accent: bool,
 }
 
 // trend: 0 — корона (первое место), 1 — без изменений, 2 — вверх, 3 — вниз, 4 — новый.
@@ -142,6 +174,15 @@ export struct TopArtistItem {
     rank: string,
     trend: int,
     time: string,
+}
+
+// Строка окна «О треке»: роль и имя или описание; `link` — ведёт на альбом, `shimmer` —
+// заглушка на месте того, что грузится.
+export struct InfoLine {
+    title: string,
+    value: string,
+    link: bool,
+    shimmer: bool,
 }
 
 // Перевод: русская строка → строка выбранного языка (словари оригинала, см. src/i18n.rs).
@@ -161,8 +202,18 @@ export global App {
     // так окно рисуется целиком после переноса на другой монитор.
     in property <bool> repaint;
     in property <string> toast;
+    // Тост подписки (BaseNotificationLike): `toast` — начало, дальше название (ссылка на
+    // `toast-target`), середина и ссылка на коллекцию. Пустая `toast-link` — обычный тост.
+    in property <string> toast-title;
+    in property <string> toast-mid;
+    in property <string> toast-link;
+    in property <string> toast-target;
+    callback toast-open(bool);
     in property <image> toast-cover;
     in property <bool> toast-has-cover;
+    // Значок на месте обложки (тосты повтора и перемешивания); приглушён, когда режим выключен.
+    in property <image> toast-icon;
+    in property <bool> toast-icon-unset;
     // Новая версия на GitHub (src/update.rs): пусто — обновлений нет.
     in property <string> update-version;
     // Установщик скачивается.
@@ -172,11 +223,31 @@ export global App {
     callback update-changes();
     // «Проверять обновления» в настройках.
     in property <bool> check-updates: true;
+    // Итог последней проверки обновлений для настроек: пусто — ещё не проверяли.
+    in property <string> update-status;
+    // Проверка не удалась: в настройках ссылка на страницу релизов.
+    in property <bool> update-failed;
     // «Треки 18+» в меню профиля.
     in property <bool> allow-explicit: true;
     // Подсказка у значка «!»: текст дисклеймера рядом с курсором.
     in property <string> hint-text: "Возрастное ограничение 18+";
     in-out property <bool> hint-open;
+    // Окно «Горячие клавиши».
+    in-out property <bool> shortcuts-open;
+    in property <[ShortcutItem]> shortcuts;
+    // Ячейка, которая ждёт новую клавишу: строка и место в ней. -1 — никакая.
+    in-out property <int> shortcut-row: -1;
+    in-out property <int> shortcut-slot;
+    callback shortcuts-reset();
+    // У поля ввода (`Field`) фокус и где это поле: горячие клавиши в это время не работают,
+    // клик мимо поля снимает с него фокус.
+    in-out property <bool> text-focused;
+    in-out property <length> text-x;
+    in-out property <length> text-y;
+    in-out property <length> text-w;
+    in-out property <length> text-h;
+    // Увеличивается, когда поле должно отдать фокус.
+    in-out property <int> blur-tick;
     in-out property <length> hint-x;
     in-out property <length> hint-y;
     // История переходов, как в браузере.
@@ -185,6 +256,7 @@ export global App {
     in property <string> version;
     in property <string> app-name;
     in property <[WheelEntry]> wheel;
+    in-out property <float> wheel-offset;
     in property <bool> pinned;
 
     // Аккаунт
@@ -205,6 +277,9 @@ export global App {
     in property <float> position;
     in property <float> duration;
     in property <bool> liked;
+    in property <bool> disliked;
+    in property <int> likes-revision;
+    pure callback track-liked(string, int) -> bool;
     in property <int> repeat;
     in property <bool> shuffle;
     in property <float> volume: 0.6;
@@ -212,8 +287,29 @@ export global App {
     in property <string> source-title;
     // Волна по треку, исполнителю, вайбу: над пятном «челка» с крестиком.
     in property <bool> wave-context;
+    // Формат играющего файла, как у мода PulseSync: «MP3 320».
+    in property <string> track-format;
+    in property <[WaveSettingGroup]> wave-settings;
+    in-out property <bool> wave-settings-open;
+    // Играет волна «Под занятие»: кнопка настроек остаётся, хотя над пятном челка.
+    in property <bool> wave-tunable;
+    // Меню челки волны (`VibeContextButton`): есть, если волну можно лайкать (`isLikeEnabled`
+    // оригинала); «Поделиться» — если ещё и `isShareEnabled`.
+    in property <bool> wave-menu;
+    in-out property <bool> wave-menu-open;
+    in property <bool> wave-share;
+    in property <bool> wave-pinned;
+    in property <bool> wave-liked;
+    // «pin», «like» или «share».
+    callback wave-menu-action(string);
     in property <[string]> artist-list;
     in property <string> artists-longest;
+    // Фото исполнителя без фона для «Моей волны»: есть ли оно у трека и сама картинка, когда
+    // загрузится (низ уже растворён, как маской оригинала).
+    in property <bool> has-cutout;
+    in property <image> cutout;
+    // Раскладка волны сообщает, с какой доли высоты фото растворять его низ.
+    callback cutout-fade(float);
     // Фаза анимации пятна, секунды; идёт только во время игры на странице волны.
 
 
@@ -229,6 +325,7 @@ export global App {
     in property <string> list-year;
     in property <string> list-likes;
     in property <string> list-label;
+    in property <string> list-label-id;
     in property <bool> list-own;
     // Правка своего плейлиста: 0 — нет, 1 — название, 2 — описание (поле названия тоже открыто).
     in-out property <int> list-edit;
@@ -245,6 +342,7 @@ export global App {
     in property <image> list-artist-cover;
     in property <color> list-tint: #00000000;
     in property <[TrackItem]> tracks;
+    in property <[DiskRow]> list-disks;
     in property <bool> list-loading;
     in property <int> list-current: -1;
     in-out property <string> list-filter;
@@ -306,6 +404,11 @@ export global App {
     in property <[MenuEntry]> menu-items;
     in-out property <int> submenu-open: -1;
     in property <[string]> menu-playlists;
+    // Есть ли трек из меню в плейлисте с тем же номером.
+    in property <[bool]> menu-playlist-has;
+    // Подменю «Перейти к исполнителям»: имена и аватарки.
+    in property <[string]> menu-artists;
+    in property <[image]> menu-artist-covers;
     // Меню в теме приложения (кроме волны и плеера на весь экран) и под кнопкой, а не над ней.
     in property <bool> menu-themed;
     in property <bool> menu-below;
@@ -335,6 +438,7 @@ export global App {
     in property <[ChartRow]> search-chart;
     in property <[CardItem]> search-history;
     in property <bool> searching;
+    in property <bool> search-tracks-only;
     in property <bool> results-loading;
     in property <[TrackItem]> sr-tracks;
     in property <[CardItem]> sr-artists;
@@ -365,6 +469,12 @@ export global App {
     in property <int> landing-tab;
     in property <bool> landing-loading;
     in property <bool> landing-location;
+    // Лендинг, открытый по ссылке («Жанры», «Эпохи»): кнопка «назад» у заголовка.
+    in property <bool> landing-back;
+    // Окно «Далее» у описания жанра (OverviewBlock оригинала): заголовок и весь текст.
+    in-out property <bool> overview-open;
+    in-out property <string> overview-title;
+    in-out property <string> overview-text;
     in property <string> concert-mask;
     in property <string> concert-mask-top;
     in property <image> concert-date-bg;
@@ -405,13 +515,28 @@ export global App {
     in property <int> grid-tab;
     in property <[CardItem]> grid-cards;
     in property <bool> grid-create;
+    in property <bool> grid-label;
+    in property <bool> grid-label-sortable;
+    in property <bool> grid-label-popular;
+    in property <[CardItem]> grid-label-releases;
+    in property <[CardItem]> grid-label-artists;
     callback open-grid(string, string);
+    callback share-label();
+    callback open-label-sort(length, length);
     callback select-grid-tab(int);
 
     // Обложка на всё окно (ImageSliderModal оригинала).
     in-out property <bool> cover-open;
     in property <image> cover-view;
     callback open-cover(string);
+
+    // Окно «О треке».
+    in-out property <bool> track-about-open;
+    in property <string> track-about-title;
+    in property <string> track-about-version;
+    in property <bool> track-about-explicit;
+    in property <[InfoLine]> track-about-lines;
+    callback track-about-link(int);
 
     in property <bool> nav-collapsed;
     callback toggle-navbar();
@@ -425,8 +550,19 @@ export global App {
     in property <string> download-dir;
     in property <bool> download-flac;
     in property <bool> log-volume;
+    in property <bool> wave-motion;
+    in property <bool> crossfade;
     // Режим работы: «Плавный» — анимации и кэш слоёв, «Лёгкий» — без них.
     in property <bool> motion: true;
+    // Плавная прокрутка (`src/gui/wheel.rs`) отдаёт щелчок колёсика десятками мелких сдвигов
+    // и на это время поднимает `wheel-smooth`; `wheel-notch` — сколько пикселей в щелчке.
+    in property <bool> wheel-smooth;
+    in property <length> wheel-notch: 60px;
+    // Громкость колёсиком: 2% за щелчок. Доля щелчка от плавной прокрутки даёт долю шага,
+    // чтобы за щелчок набралось те же 2%.
+    public pure function wheel-volume(dy: length) -> float {
+        return max(0, min(1, volume + (wheel-smooth ? 0.02 * dy / wheel-notch : (dy > 0 ? 0.02 : -0.02))));
+    }
     // Статус «Слушает» в профиле Discord и что с ним сейчас.
     in property <bool> discord-on;
     in property <string> discord-status;
@@ -461,6 +597,8 @@ export global App {
     callback open-current-album();
     callback open-current-artist(int);
     callback reset-wave();
+    callback open-wave-settings();
+    callback tune-wave(int, int);
     callback go-forward();
     callback row-open-album(string, int);
     callback row-open-artist(string, int, int);
@@ -470,6 +608,7 @@ export global App {
     callback seek-lyric(int);
 
     callback search-edited(string);
+    callback open-search-tracks();
     callback open-suggest(int);
     callback open-card(string, int);
     callback play-chart(int);
@@ -488,6 +627,7 @@ export global App {
     callback artist-like-track(int);
     callback artist-familiar();
     callback open-pin(int);
+    callback open-pin-menu(int, length, length);
     callback open-likes();
     callback open-playlist(int);
     callback open-album(int);
@@ -536,6 +676,11 @@ export global App {
     callback minimize();
     // Мини-плеер поверх всех окон.
     in-out property <bool> mini;
+    // Всплывающая подсказка: текст и точка привязки в окне. Сверху — над точкой, иначе справа от неё.
+    in-out property <string> tip;
+    in-out property <length> tip-x;
+    in-out property <length> tip-y;
+    in-out property <bool> tip-above;
     callback toggle-mini();
     callback close();
 

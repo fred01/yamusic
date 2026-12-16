@@ -9,6 +9,20 @@ pub fn created(w: &slint::Window) -> bool {
 
 pub fn prepare(_w: &slint::Window) {}
 
+pub fn minimize(w: &slint::Window) {
+    w.set_minimized(true);
+}
+
+pub fn wheel_px(_horizontal: bool) -> Option<f32> {
+    None
+}
+
+pub fn preferred_languages() -> Vec<String> {
+    let Ok(out) = Command::new("defaults").args(["read", "-g", "AppleLanguages"]).output() else { return Vec::new() };
+    String::from_utf8_lossy(&out.stdout).split([',', '(', ')'])
+        .map(|s| s.trim().trim_matches('"')).filter(|s| !s.is_empty()).map(String::from).collect()
+}
+
 pub fn raise(w: &slint::Window) {
     w.set_minimized(false);
     w.with_winit_window(|w| w.focus_window());

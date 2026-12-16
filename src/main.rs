@@ -11,6 +11,7 @@ mod client;
 mod config;
 mod discord;
 mod eq;
+mod fade;
 mod flac;
 mod gui;
 mod history;
@@ -20,10 +21,13 @@ mod landing;
 #[cfg(target_os = "linux")]
 mod mpris;
 mod net;
+mod output;
 mod palette;
 mod player;
 mod save;
 mod secret;
+#[cfg(windows)]
+mod smtc;
 mod stream;
 #[cfg_attr(windows, path = "sys/windows.rs")]
 #[cfg_attr(target_os = "linux", path = "sys/linux.rs")]
@@ -34,8 +38,23 @@ mod tags;
 mod tray;
 mod update;
 mod yandex_id;
+mod ynison;
+
+/// С `panic = "abort"` и без консоли паника закрывает приложение без следа. Пишем в log.txt
+/// поток, сообщение и место: стек в сборке со `strip` — одни адреса.
+fn log_panics() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let thread = std::thread::current();
+        config::log(format!("паника в потоке «{}»: {}", thread.name().unwrap_or("без имени"), info.to_string().replace('\n', " ")));
+        default(info);
+    }));
+}
 
 fn main() -> Result<(), slint::PlatformError> {
+    log_panics();
+    #[cfg(windows)]
+    smtc::register_app_id();
     #[cfg(target_os = "linux")]
     sys::audio_identity();
     // После обновления старая версия ещё закрывается: ждём её до 15 секунд.
