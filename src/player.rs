@@ -56,6 +56,8 @@ impl Source {
 /// Что играть, когда список закончится.
 #[derive(Clone, Debug)]
 pub enum After {
+    #[cfg(target_os = "macos")]
+    Stop,
     Loop,
     Wave(Source),
 }
@@ -83,6 +85,8 @@ pub struct Shared {
     pub loading: bool,
     pub position: f32,
     pub duration: f32,
+    #[cfg(target_os = "macos")]
+    pub stream_info: Option<(u64, u32, u16)>,
     pub volume: f32,
     pub repeat: Repeat,
     pub shuffle: bool,
@@ -143,6 +147,10 @@ pub struct Player {
 
 impl Player {
     pub fn spawn(notify: Notify) -> Player {
+        Self::start(notify, true)
+    }
+
+    pub fn start(notify: Notify, preload_wave: bool) -> Player {
         let (tx, rx) = mpsc::channel();
         let shared = Arc::new(Mutex::new(Shared { volume: 0.6, ..Default::default() }));
         let likes: Likes = Default::default();
@@ -151,7 +159,7 @@ impl Player {
         let p = Player { tx: tx.clone(), shared: shared.clone(), likes: likes.clone(), eq: eq.clone(), latest_seek: latest_seek.clone() };
         thread::Builder::new()
             .name("audio".into())
-            .spawn(move || Engine::new(tx, shared, likes, notify, eq, latest_seek).run(rx))
+            .spawn(move || Engine::new(tx, shared, likes, notify, eq, latest_seek).run(rx, preload_wave))
             .expect("audio thread");
         p
     }
@@ -161,6 +169,14 @@ impl Player {
             self.latest_seek.store(s.max(0.0).to_bits(), Ordering::Relaxed);
         }
         let _ = self.tx.send(Msg::Cmd(c));
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn snapshot(&self) -> Shared {
+        let s = self.shared.lock().unwrap();
+        Shared { stream_info: s.stream_info, status: s.status.clone(), uid: s.uid.clone(), playing: s.playing, loading: s.loading,
+            track: s.track.clone(), position: s.position, duration: s.duration, repeat: s.repeat,
+            shuffle: s.shuffle, error: s.error.clone(), ..Default::default() }
     }
 
     pub fn state(&self) -> Shared {
@@ -430,11 +446,11 @@ impl Engine {
         }
     }
 
-    fn run(mut self, rx: Receiver<Msg>) {
+    fn run(mut self, rx: Receiver<Msg>, preload_wave: bool) {
         loop {
             match rx.recv_timeout(Duration::from_millis(200)) {
                 Ok(msg) => {
-                    self.handle(msg);
+                    self.handle(msg, preload_wave);
                     self.sync();
                     (self.notify)();
                 }
@@ -888,7 +904,7 @@ impl Engine {
         true
     }
 
-    fn handle(&mut self, msg: Msg) {
+    fn handle(&mut self, msg: Msg, preload_wave: bool) {
         match msg {
             Msg::Cmd(c) => self.cmd(c),
             Msg::Account(res) => match res {
@@ -902,8 +918,10 @@ impl Engine {
                         s.has_plus = acc.has_plus;
                         s.error = None;
                     }
-                    self.feedback("radioStarted", None, None);
-                    self.fetch_batch();
+                    if preload_wave {
+                        self.feedback("radioStarted", None, None);
+                        self.fetch_batch();
+                    }
                     if let Some(api) = self.api.clone() {
                         let tx = self.tx.clone();
                         let uid = acc.uid;
@@ -1351,6 +1369,8 @@ impl Engine {
     fn list_finished(&mut self) {
         let Some(l) = self.list.take() else { return };
         match l.after {
+            #[cfg(target_os = "macos")]
+            After::Stop => self.paused = true,
             After::Loop => {
                 if self.shuffle {
                     let mut all = (*l.all).clone();
@@ -1618,6 +1638,12 @@ impl Engine {
                 return;
             }
         };
+        #[cfg(target_os = "macos")]
+        {
+            use rodio::Source as _;
+            let kbps = len.saturating_mul(8).checked_div(t.duration_ms).unwrap_or(0);
+            self.sh().stream_info = Some((kbps, src.sample_rate().get(), src.channels().get()));
+        }
         self.fade.reset();
         self.seek_pending = None;
         let src = SeekFade::new(Eq::new(src, self.eq.clone()), self.fade.clone());
@@ -1742,6 +1768,20 @@ mod tests {
         assert!(!playing_flag(false, false, false));
         // Обычное воспроизведение.
         assert!(playing_flag(true, false, false));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn playlist_end_stops_without_starting_radio() {
+        let mut engine = Engine::new(mpsc::channel().0, Default::default(), Default::default(),
+            Arc::new(|| {}), Default::default(), Arc::new(AtomicU32::new(0)));
+        engine.set_source(Source::List { kind: ListKind::Likes, id: "likes".into(), title: "Мне нравится".into() });
+        engine.paused = false;
+        engine.list = Some(ListPlay { deferred: VecDeque::new(), all: Default::default(), after: After::Stop });
+        engine.play_from_queue();
+        assert!(engine.paused && engine.current.is_none() && engine.list.is_none());
+        assert!(!engine.sh().loading);
+        assert!(engine.source.station().is_none());
     }
 
     /// Сетевой тест: ссылка на поток → потоковое чтение → декодирование (без токена — 30-сек превью).

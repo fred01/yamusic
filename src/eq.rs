@@ -33,6 +33,8 @@ pub const PRESETS: [(&str, [f32; 10]); 19] = [
 
 /// Настройки, общие для UI и аудиопотока.
 pub struct EqParams {
+    #[cfg(target_os = "macos")]
+    pub monitor: std::sync::OnceLock<Arc<std::sync::Mutex<[f32; 512]>>>,
     on: AtomicBool,
     preamp: AtomicU32,
     gains: [AtomicU32; 10],
@@ -42,6 +44,8 @@ pub struct EqParams {
 impl Default for EqParams {
     fn default() -> Self {
         EqParams {
+            #[cfg(target_os = "macos")]
+            monitor: Default::default(),
             on: AtomicBool::new(false),
             preamp: AtomicU32::new(1.0f32.to_bits()),
             gains: Default::default(),
@@ -100,11 +104,16 @@ pub struct Eq<S> {
     state: Vec<[[f32; 4]; 10]>,
     ch: usize,
     count: u32,
+    #[cfg(target_os = "macos")]
+    block: Option<Box<[f32; 512]>>,
 }
 
 impl<S: Source<Item = f32>> Eq<S> {
     pub fn new(inner: S, params: Arc<EqParams>) -> Self {
-        let mut eq = Eq { inner, params, version: 0, on: false, preamp: 1.0, bands: Vec::new(), state: Vec::new(), ch: 0, count: 0 };
+        let mut eq = Eq {
+            #[cfg(target_os = "macos")]
+            block: params.monitor.get().map(|_| Box::new([0.; 512])),
+            inner, params, version: 0, on: false, preamp: 1.0, bands: Vec::new(), state: Vec::new(), ch: 0, count: 0 };
         eq.refresh();
         eq
     }
@@ -144,6 +153,18 @@ impl<S: Source<Item = f32>> Iterator for Eq<S> {
         let channels = self.state.len().max(1);
         let ch = self.ch % channels;
         self.ch = (self.ch + 1) % channels;
+        #[cfg(target_os = "macos")]
+        if ch == 0 {
+            if let Some(block) = self.block.as_mut() {
+                let i = (self.count.wrapping_sub(1) as usize / channels) % 512;
+                block[i] = x;
+                if i == 511 {
+                    if let Ok(mut out) = self.params.monitor.get().unwrap().try_lock() {
+                        *out = **block;
+                    }
+                }
+            }
+        }
         if !self.on {
             return Some(x);
         }

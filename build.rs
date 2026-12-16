@@ -2,7 +2,10 @@
 /// в аккаунте Яндекса. В коде доступно как `env!("APP_NAME")`.
 const APP_NAME: &str = "Яндекс Музыка RS";
 
+const MINI_NAME: &str = "YaAmp";
+
 fn main() {
+    println!("cargo:rustc-env=MINI_NAME={MINI_NAME}");
     println!("cargo:rustc-env=APP_NAME={APP_NAME}");
     slint_build::compile_with_config(
         "ui/app.slint",

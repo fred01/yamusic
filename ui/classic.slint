@@ -1,0 +1,172 @@
+// Координаты спрайтов Winamp Classic в исходных пикселях.
+component Sprite inherits Image {
+    in property <int> sx;
+    in property <int> sy;
+    source-clip-x: sx; source-clip-y: sy;
+    source-clip-width: round(self.width / 1px);
+    source-clip-height: round(self.height / 1px);
+    image-rendering: pixelated;
+}
+component Button inherits Rectangle {
+    in property <image> sheet;
+    in property <int> sx;
+    in property <int> sy;
+    in property <int> dx;
+    in property <int> dy;
+    in property <string> label;
+    callback hit;
+    if sheet.width > 0: Sprite {
+        source: root.sheet; sx: root.sx + (area.pressed ? root.dx : 0);
+        sy: root.sy + (area.pressed ? root.dy : 0);
+        width: parent.width; height: parent.height;
+    }
+    if sheet.width == 0: Rectangle {
+        background: area.pressed ? #747989 : #c4cad5;
+        Text {text: root.label; font-size: 9px; color: #161827; horizontal-alignment: center; vertical-alignment: center;}
+    }
+    area := TouchArea { clicked => {root.hit();} }
+}
+export component Classic inherits Rectangle {
+    width: 275px; height: expanded ? 276px : 116px;
+    in property <[color]> palette;
+    in property <[color]> spectrum;
+    in property <image> face;
+    in property <image> caption-strip;
+    in property <image> transport;
+    in property <image> digits;
+    in property <image> status-strip;
+    in property <image> position-strip;
+    in property <image> volume-strip;
+    in property <image> switches;
+    in property <image> frame;
+    in property <image> stereo;
+    in property <image> balance;
+    in property <image> letters;
+    in-out property <bool> expanded;
+    in property <string> clock: "00:00";
+    in property <string> song;
+    in property <string> source;
+    in property <bool> playing;
+    in property <bool> mix;
+    in property <int> repeat-mode;
+    in property <float> progress;
+    in property <float> level;
+    in property <[int]> bars;
+    in property <[string]> rows;
+    in property <int> active;
+    callback action(string);
+    callback choose(int);
+    callback seek(float);
+    callback volume(float);
+    in property <color> ink;
+    in property <string> bitrate;
+    in property <string> khz;
+    in property <int> channels;
+    in property <[int]> glyphs;
+    in property <[int]> time-digits;
+    Sprite { x: 0px; y: 0px; width: 275px; height: 116px; source: root.face; }
+    if caption-strip.width > 0: Sprite { x: 0px; y: 0px; width: 275px; height: 14px; source: root.caption-strip; sx: 27; }
+    if caption-strip.width == 0: Text { x: 20px; y: 1px; width: 220px; height: 12px; color: white; text: "YAAMP"; font-size: 10px; horizontal-alignment: center; }
+    TouchArea { x: 0px; y: 0px; width: 242px; height: 14px; pointer-event(e) => {
+        if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {root.action("drag");}
+    } }
+    for name[i] in ["min","pl","close"]: TouchArea {
+        x: 243px + i*10px; y: 1px; width: 10px; height: 12px;
+        clicked => { if i == 1 {root.expanded = !root.expanded;} else {root.action(name);} }
+    }
+    if root.status-strip.width > 0: Sprite { x: 26px; y: 28px; width: 9px; height: 9px; source: root.status-strip; sx: root.playing ? 0 : 9; }
+    if digits.width > 0: Rectangle {
+        x: 48px; y: 26px; width: 51px; height: 13px;
+        for n[i] in root.time-digits: Sprite { x: [0,12,31,43][i]*1px; y: 0px; width: 9px; height: 13px; source: root.digits; sx: n * 9; }
+    }
+    if digits.width == 0: Text { x: 43px; y: 24px; text: root.clock; font-size: 14px; font-family: "Menlo"; color: root.ink; }
+    for bar[i] in root.bars: Rectangle {
+        x: 24px + i*3.75px; y: 43px; width: 3px; height: 16px;
+        for shade[j] in root.spectrum: Rectangle { x: 0px; y: j*1px; height: 1px; background: shade; visible: root.playing && j >= 16 - bar; }
+    }
+    display := Rectangle {
+        x: 111px; y: 24px; width: 154px; height: 11px; clip: true;
+        property <bool> bitmap: root.letters.width > 0 && root.glyphs.length > 0;
+        property <length> extent: bitmap ? root.glyphs.length*5px : title.preferred-width;
+        property <length> offset;
+        in property <string> content: root.song;
+        changed content => {self.offset = 0px;}
+        title := Text { visible: !display.bitmap; x: -display.offset; width: self.preferred-width; text: root.song; font-size: 9px; font-family: "Menlo"; color: root.ink; vertical-alignment: center; }
+        if bitmap: Rectangle {
+            x: -display.offset; y: 2px; height: 6px; width: display.extent;
+            for code[i] in root.glyphs: Sprite { x: i*5px; y: 0px; width: 5px; height: 6px; source: root.letters; sx: mod(code,31)*5; sy: floor(code/31)*6; }
+        }
+        Timer { running: display.extent > display.width; interval: 55ms;
+            triggered => { display.offset = display.offset > display.extent ? -display.width : display.offset + 1px; }
+        }
+    }
+    for value[i] in [root.bitrate,root.khz]: Text {
+        x: i == 0 ? 110px : 155px; y: 40px; width: i == 0 ? 17px : 12px; height: 10px;
+        text: value; font-size: 8px; font-family: "Menlo"; color: root.ink;
+        horizontal-alignment: center; vertical-alignment: center;
+    }
+    if stereo.width > 0: Rectangle {
+        x: 212px; y: 41px; width: 56px; height: 12px;
+        Sprite { x: 0px; width: 28px; height: 12px; source: root.stereo; sx: 28; sy: root.channels == 1 ? 0 : 12; }
+        Sprite { x: 28px; width: 28px; height: 12px; source: root.stereo; sy: root.channels >= 2 ? 0 : 12; }
+    }
+    if volume-strip.width != 0: Sprite { x: 107px; y: 57px; width: 68px; height: 13px; source: root.volume-strip; sy: round(root.level*27)*15; }
+    if volume-strip.width == 0: Rectangle { x: 107px; y: 60px; width: 68px; height: 7px; background: #383843; }
+    if volume-strip.height >= 433: Sprite { x: 107px + root.level*54px; y: 58px; width: 14px; height: 11px; source: root.volume-strip; sy: 422; sx: vol.pressed ? 0 : 15; }
+    if volume-strip.width == 0: Rectangle { x: 107px + root.level*54px; y: 58px; width: 14px; height: 11px; background: #c6ccd5; }
+    vol := TouchArea { x: 107px; y: 57px; width: 68px; height: 13px;
+        moved => {if self.pressed {root.volume(clamp((self.mouse-x - 7px)/54px,0,1));}}
+        clicked => {root.volume(clamp((self.mouse-x - 7px)/54px,0,1));}
+    }
+    if balance.width > 0: Sprite { x: 177px; y: 57px; width: 38px; height: 13px; source: root.balance; sx: 9; sy: 405; }
+    if balance.width >= 68 && balance.height >= 433: Sprite { x: 189px; y: 58px; width: 14px; height: 11px; source: root.balance; sy: 422; sx: 15; }
+    Button { x: 242px; y: 58px; width: 23px; height: 12px; sheet: root.switches; sx: root.expanded ? 69 : 23; sy: 61; dy: 12; label: "PL"; hit => {root.expanded = !root.expanded;} }
+    if position-strip.width > 0: Sprite { x: 16px; y: 72px; width: 248px; height: min(10,root.position-strip.height)*1px; source: root.position-strip; }
+    if position-strip.width > 0: Sprite { x: 16px + root.progress*219px; y: 72px; width: 29px; height: min(10,root.position-strip.height)*1px; source: root.position-strip; sx: seekbar.pressed ? min(root.position-strip.width - 29,278) : 248; }
+    if position-strip.width == 0: Rectangle { x: 16px + root.progress*219px; y: 72px; width: 29px; height: 10px; background: #e1ac44; }
+    seekbar := TouchArea { x: 16px; y: 72px; width: 248px; height: 10px;
+        moved => {if self.pressed {root.seek(clamp((self.mouse-x - 14px)/219px,0,1));}}
+        clicked => {root.seek(clamp((self.mouse-x - 14px)/219px,0,1));}
+    }
+    for name[i] in ["prev","play","pause","stop","next"]: Button {
+        x: 16px + i*23px; y: 88px; width: i == 4 ? 22px : 23px; height: 18px;
+        sheet: root.transport; sx: i*23; dy: 18; label: ["|◀","▶","Ⅱ","■","▶|"][i]; hit => {root.action(name);}
+    }
+    Button { x: 136px; y: 89px; width: 22px; height: 16px; sheet: root.transport; sx: 114; dy: 16; label: "▲"; hit => {root.expanded = !root.expanded;} }
+    Button { x: 164px; y: 89px; width: 47px; height: 15px; sheet: root.switches; sx: 28; sy: root.mix ? 30 : 0; dy: 15; label: "Shuffle"; hit => {root.action("shuffle");} }
+    Button { x: 210px; y: 89px; width: 28px; height: 15px; sheet: root.switches; sy: root.repeat-mode > 0 ? 30 : 0; dy: 15; label: "↻"; hit => {root.action("repeat");} }
+    if repeat-mode == 2: Text { x: 237px; y: 88px; text: "1"; color: root.ink; font-size: 9px; }
+    if expanded: Rectangle {
+        clip: true;
+        x: 0px; y: 116px; width: 275px; height: 160px; background: #36364b;
+        if root.frame.width == 0: Text { x: 0px; y: 1px; width: parent.width; text: "PLAYLIST"; color: white; horizontal-alignment: center; font-size: 11px; }
+        if root.frame.width > 0: Rectangle {
+            Sprite {x: 0px; y: 0px; width: 25px; height: 20px; source: root.frame;}
+            for i in 2: Sprite {x: 25px + i*25px; y: 0px; width: 25px; height: 20px; source: root.frame; sx: 127;}
+            Sprite {x: 75px; y: 0px; width: 12px; height: 20px; source: root.frame; sx: 127;}
+            for i in 2: Sprite {x: 200px + i*25px; y: 0px; width: 25px; height: 20px; source: root.frame; sx: 127;}
+            Sprite {x: 187px; y: 0px; width: 13px; height: 20px; source: root.frame; sx: 139;}
+            Sprite {x: 87px; y: 0px; width: 100px; height: 20px; source: root.frame; sx: 26;}
+            Sprite {x: 250px; y: 0px; width: 25px; height: 20px; source: root.frame; sx: 153;}
+            for i in 5: Rectangle {
+                x: 0px; y: 20px + i*29px; width: 275px; height: 29px;
+                Sprite { x: 0px; width: 12px; height: 29px; source: root.frame; sy: 42; }
+                Sprite { x: 255px; width: 20px; height: 29px; source: root.frame; sx: 31; sy: 42; }
+            }
+            Sprite {x: 0px; y: 153px; width: 125px; height: 7px; source: root.frame; sy: 103;}
+            Sprite {x: 125px; y: 153px; width: 150px; height: 7px; source: root.frame; sx: 126; sy: 103;}
+            Sprite {x: 260px; y: 21px; width: 8px; height: 18px; source: root.frame; sx: 52; sy: 53;}
+        }
+        TouchArea {x: 249px; y: 0px; width: 26px; height: 20px; clicked => {root.expanded = false;} }
+        Rectangle { x: 12px; y: 20px; width: 243px; height: 133px; clip: true; background: root.palette[2];
+            Flickable { content-width: self.width; content-height: max(self.height,root.rows.length*16px);
+                for name[i] in root.rows: Rectangle {
+                    x: 0px; y: i*16px; width: 243px; height: 16px;
+                    background: root.active == i || row.has-hover ? root.palette[3] : transparent;
+                    Text { x: 4px; width: 236px; text: (i+1) + ". " + name; font-size: 11px; overflow: elide; vertical-alignment: center; color: root.active == i ? root.palette[1] : root.palette[0]; }
+                    row := TouchArea { double-clicked => {root.choose(i);} }
+                }
+            }
+        }
+    }
+}

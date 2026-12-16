@@ -17,6 +17,13 @@ fi
 VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
 # Имя задаётся один раз в build.rs (APP_NAME): здесь только читаем, чтобы не дублировать.
 NAME=$(sed -n 's/^const APP_NAME: &str = "\(.*\)";/\1/p' build.rs)
+EXE=yamusic-rs
+IDENTIFIER=ru.spolzermod.yamusic-rs
+if [ "${1:-}" = "--yaamp" ]; then
+  NAME=$(sed -n 's/^const MINI_NAME: &str = "\(.*\)";/\1/p' build.rs)
+  EXE="$NAME"
+  IDENTIFIER="$IDENTIFIER.yaamp"
+fi
 APP="target/$PROFILE/$NAME.app"
 
 if [ "${MACOS_UNIVERSAL:-}" = "1" ]; then
@@ -45,14 +52,18 @@ fi
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN" "$APP/Contents/MacOS/yamusic-rs"
+cp "$BIN" "$APP/Contents/MacOS/$EXE"
 
-# Иконка: app.ico → PNG 256 → все размеры → icns.
+# Для мини-плеера используем собственную иконку.
 ICONSET="$APP/Contents/Resources/AppIcon.iconset"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP" "$ICONSET"' EXIT
 mkdir -p "$ICONSET"
-sips -s format png icons/app.ico --out "$TMP/base.png" >/dev/null
+if [ "${1:-}" = "--yaamp" ]; then
+  cp icons/yaamp.png "$TMP/base.png"
+else
+  sips -s format png icons/app.ico --out "$TMP/base.png" >/dev/null
+fi
 for n in 16 32 64 128 256 512 1024; do
   sips -z "$n" "$n" "$TMP/base.png" --out "$TMP/$n.png" >/dev/null
 done
@@ -78,8 +89,8 @@ cat > "$APP/Contents/Info.plist" <<EOF
 <dict>
 	<key>CFBundleName</key><string>$NAME</string>
 	<key>CFBundleDisplayName</key><string>$NAME</string>
-	<key>CFBundleExecutable</key><string>yamusic-rs</string>
-	<key>CFBundleIdentifier</key><string>ru.spolzermod.yamusic-rs</string>
+	<key>CFBundleExecutable</key><string>$EXE</string>
+	<key>CFBundleIdentifier</key><string>$IDENTIFIER</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
 	<key>CFBundleShortVersionString</key><string>$VERSION</string>
 	<key>CFBundleVersion</key><string>$VERSION</string>

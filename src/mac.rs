@@ -111,10 +111,11 @@ unsafe fn msg_dict(cls: Id, objects: *const Id, keys: *const Id, count: c_ulong)
 
 // ---------- медиа-клавиши ----------
 
-static PLAYER: OnceLock<Player> = OnceLock::new();
+type MediaHandler = dyn Fn(Cmd) + Send + Sync;
+static MEDIA: OnceLock<Box<MediaHandler>> = OnceLock::new();
 
-fn player() -> Option<&'static Player> {
-    PLAYER.get()
+fn handler() -> Option<&'static MediaHandler> {
+    MEDIA.get().map(Box::as_ref)
 }
 
 // Обработчики команд MediaPlayer обязаны возвращать MPRemoteCommandHandlerStatus
@@ -122,36 +123,36 @@ fn player() -> Option<&'static Player> {
 const STATUS_SUCCESS: c_long = 0;
 
 extern "C" fn on_play(_self: Id, _sel: Sel, _cmd: Id) -> c_long {
-    if let Some(p) = player() {
-        p.send(Cmd::Resume);
+    if let Some(p) = handler() {
+        p(Cmd::Resume);
     }
     STATUS_SUCCESS
 }
 
 extern "C" fn on_pause(_self: Id, _sel: Sel, _cmd: Id) -> c_long {
-    if let Some(p) = player() {
-        p.send(Cmd::Pause);
+    if let Some(p) = handler() {
+        p(Cmd::Pause);
     }
     STATUS_SUCCESS
 }
 
 extern "C" fn on_toggle(_self: Id, _sel: Sel, _cmd: Id) -> c_long {
-    if let Some(p) = player() {
-        p.send(Cmd::PlayPause);
+    if let Some(p) = handler() {
+        p(Cmd::PlayPause);
     }
     STATUS_SUCCESS
 }
 
 extern "C" fn on_next(_self: Id, _sel: Sel, _cmd: Id) -> c_long {
-    if let Some(p) = player() {
-        p.send(Cmd::Next);
+    if let Some(p) = handler() {
+        p(Cmd::Next);
     }
     STATUS_SUCCESS
 }
 
 extern "C" fn on_prev(_self: Id, _sel: Sel, _cmd: Id) -> c_long {
-    if let Some(p) = player() {
-        p.send(Cmd::Prev);
+    if let Some(p) = handler() {
+        p(Cmd::Prev);
     }
     STATUS_SUCCESS
 }
@@ -161,8 +162,8 @@ extern "C" fn on_seek(_self: Id, _sel: Sel, event: Id) -> c_long {
         let n = msg0(event, "playbackPosition");
         if !n.is_null() {
             let pos = msg_double(n, "doubleValue");
-            if let Some(p) = player() {
-                p.send(Cmd::Seek(pos as f32));
+            if let Some(p) = handler() {
+                p(Cmd::Seek(pos as f32));
             }
         }
     }
@@ -172,7 +173,11 @@ extern "C" fn on_seek(_self: Id, _sel: Sel, event: Id) -> c_long {
 /// Зарегистрировать обработчики медиа-клавиш и команд Пункта управления.
 /// Вызывать один раз из главного потока после создания плеера.
 pub fn init_media_keys(p: Player) {
-    let _ = PLAYER.set(p);
+    init_media_handler(move |cmd| p.send(cmd));
+}
+
+pub fn init_media_handler(send: impl Fn(Cmd) + Send + Sync + 'static) {
+    let _ = MEDIA.set(Box::new(send));
     ensure_media_player();
     unsafe {
         let cls = objc_allocateClassPair(objc_getClass(c("NSObject").as_ptr()), c("YamusicMediaKeys").as_ptr(), 0);

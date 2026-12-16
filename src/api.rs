@@ -1447,6 +1447,12 @@ impl Api {
         Ok((pl, tracks))
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn saved_playlists(&self, uid: &str) -> Res<Vec<Playlist>> {
+        let v = self.get(&format!("/users/{uid}/likes/playlists"), &[])?;
+        Ok(v.as_array().into_iter().flatten().filter_map(|x| parse_playlist(x.get("playlist")?)).collect())
+    }
+
     pub fn playlists(&self, uid: &str) -> Res<Vec<Playlist>> {
         let v = self.get(&format!("/users/{uid}/playlists/list"), &[])?;
         Ok(v.as_array().map(|a| a.iter().filter_map(parse_playlist).collect()).unwrap_or_default())
