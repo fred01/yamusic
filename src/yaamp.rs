@@ -77,7 +77,14 @@ use crate::{
     mac,
     player::{After, Cmd, ListKind, Player, Repeat, Source, Status},
 };
-use slint::{winit_030::WinitWindowAccessor, ComponentHandle, Model, ModelRc, Timer, TimerMode};
+use slint::winit_030::{
+    winit::{
+        event::{ElementState, WindowEvent},
+        keyboard::{KeyCode, PhysicalKey},
+    },
+    EventResult, WinitWindowAccessor,
+};
+use slint::{ComponentHandle, Model, ModelRc, Timer, TimerMode};
 use std::{
     fs,
     sync::{mpsc, Arc, Mutex},
@@ -143,6 +150,20 @@ fn worker(
     }
 }
 
+fn toggle_key(
+    key: PhysicalKey,
+    state: ElementState,
+    repeat: bool,
+    synthetic: bool,
+    focused: bool,
+) -> bool {
+    key == PhysicalKey::Code(KeyCode::Space)
+        && state == ElementState::Pressed
+        && !repeat
+        && !synthetic
+        && focused
+}
+
 pub fn run() -> Result<(), slint::PlatformError> {
     let cfg = config::Config::load();
     crate::api::set_lang(&cfg.lang);
@@ -158,7 +179,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
             source: "wave".into(),
         });
     let ui = AmpWindow::new()?;
-    skins::setup(&ui, &settings);
+    let drop_file = skins::setup(&ui, &settings);
     ui.set_brand(env!("MINI_NAME").to_uppercase().into());
     ui.set_level(settings.volume.clamp(0., 1.));
     let player = Player::start(Arc::new(|| {}), false);
@@ -173,6 +194,31 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let (tx, rx) = mpsc::channel();
     let (request, requests) = mpsc::channel();
     let mut requests = Some(requests);
+    let keyboard = tx.clone();
+    ui.window().on_winit_window_event(move |window, event| {
+        match event {
+            WindowEvent::DroppedFile(path) => drop_file(path.clone()),
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic,
+                ..
+            } => {
+                let focused = window.with_winit_window(|w| w.has_focus()).unwrap_or(false);
+                if !toggle_key(
+                    event.physical_key,
+                    event.state,
+                    event.repeat,
+                    *is_synthetic,
+                    focused,
+                ) {
+                    return EventResult::Propagate;
+                }
+                let _ = keyboard.send(Event::Command(Box::new(Cmd::PlayPause)));
+            }
+            _ => return EventResult::Propagate,
+        }
+        EventResult::PreventDefault
+    });
     let media = tx.clone();
     mac::init_media_handler(move |cmd| {
         let _ = media.send(Event::Command(Box::new(cmd)));
@@ -468,6 +514,24 @@ fn save(settings: &Settings) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn space_toggles_once_in_focused_window() {
+        use ElementState::{Pressed, Released};
+        let space = PhysicalKey::Code(KeyCode::Space);
+        assert!(toggle_key(space, Pressed, false, false, true));
+        assert!(!toggle_key(space, Released, false, false, true));
+        assert!(!toggle_key(space, Pressed, true, false, true));
+        assert!(!toggle_key(space, Pressed, false, true, true));
+        assert!(!toggle_key(space, Pressed, false, false, false));
+        assert!(!toggle_key(
+            PhysicalKey::Code(KeyCode::Enter),
+            Pressed,
+            false,
+            false,
+            true
+        ));
+    }
 
     #[test]
     fn library_order_and_restore() {

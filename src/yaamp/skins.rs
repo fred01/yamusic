@@ -157,10 +157,7 @@ fn decode(data: &[u8]) -> Result<Theme, &'static str> {
 }
 
 use crate::gui::AmpWindow;
-use slint::{
-    winit_030::{winit::event::WindowEvent, EventResult, WinitWindowAccessor},
-    Color, ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer, SharedString,
-};
+use slint::{Color, ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer, SharedString};
 
 pub(super) fn glyphs(text: &str) -> Vec<i32> {
     let mut codes = Vec::new();
@@ -264,7 +261,7 @@ fn apply(ui: &AmpWindow, theme: Option<&Theme>) {
     }
 }
 
-pub(super) fn setup(ui: &AmpWindow, settings: &super::Settings) {
+pub(super) fn setup(ui: &AmpWindow, settings: &super::Settings) -> impl Fn(PathBuf) + 'static {
     ui.set_zoom(match settings.scale {
         100 | 200 => settings.scale,
         _ => 150,
@@ -318,13 +315,6 @@ pub(super) fn setup(ui: &AmpWindow, settings: &super::Settings) {
         select(dir().join(&settings.skin));
     }
     let drop_file = select.clone();
-    ui.window().on_winit_window_event(move |_, event| {
-        if let WindowEvent::DroppedFile(path) = event {
-            drop_file(path.clone());
-            return EventResult::PreventDefault;
-        }
-        EventResult::Propagate
-    });
     ui.on_select_skin(move |name| {
         if name.is_empty() {
             select(PathBuf::new());
@@ -332,6 +322,7 @@ pub(super) fn setup(ui: &AmpWindow, settings: &super::Settings) {
             select(dir().join(name.as_str()));
         }
     });
+    drop_file
 }
 
 #[cfg(test)]
