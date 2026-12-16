@@ -50,8 +50,6 @@ pub struct Config {
     pub log_volume: bool,
     /// Блоки главной и «Книг и подкастов», которые скрыл пользователь.
     pub hidden_blocks: Vec<HiddenBlock>,
-    /// Раз в полчаса спрашивать GitHub о новой версии.
-    pub check_updates: bool,
     /// «Треки 18+» в меню профиля.
     pub allow_explicit: bool,
     /// Добавлять треки в конец плейлиста, а не в начало.
@@ -103,7 +101,6 @@ impl Default for Config {
             download_flac: false,
             log_volume: false,
             hidden_blocks: Vec::new(),
-            check_updates: true,
             allow_explicit: true,
             add_to_end: false,
             wave_motion: false,

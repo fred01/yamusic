@@ -1763,97 +1763,6 @@ fn retry_assets(ui: &AppWindow) {
     });
 }
 
-thread_local! {
-    /// Найденный новый релиз — для кнопки «Обновить».
-    static UPDATE: RefCell<Option<crate::update::Release>> = const { RefCell::new(None) };
-}
-
-/// Спросить GitHub (долго, звать из фонового потока) и показать итог: новый релиз — тост
-/// «Доступна версия …», в настройках под «Проверить обновления» — что вышло и когда (#128).
-fn check_updates(weak: &slint::Weak<AppWindow>) {
-    let res = crate::update::check();
-    if let Err(e) = &res {
-        log(format!("обновления: {e}"));
-    }
-    let _ = weak.upgrade_in_event_loop(move |ui| {
-        let app = ui.global::<App>();
-        let time = chrono::Local::now().format("%H:%M");
-        app.set_update_failed(res.is_err());
-        let status = match res {
-            Ok(Some(r)) => {
-                app.set_update_version(r.version.clone().into());
-                let status = format!("Проверено в {time}: доступна версия {}", r.version);
-                UPDATE.with(|u| *u.borrow_mut() = Some(r));
-                status
-            }
-            Ok(None) => format!("Проверено в {time}: новых версий нет"),
-            Err(e) => format!("Ошибка в {time}: {e}"),
-        };
-        app.set_update_status(status.into());
-    });
-}
-
-/// «Проверить обновления» в настройках и в трее: спросить сейчас, даже если фоновая проверка
-/// выключена. У оригинала пункт трея (`desktop.check-for-updates`) так же зовёт `updater.check()`.
-fn check_updates_now(ui: &AppWindow) {
-    static BUSY: AtomicBool = AtomicBool::new(false);
-    if BUSY.swap(true, Ordering::Relaxed) {
-        return;
-    }
-    ui.global::<App>().set_update_status("Проверяем…".into());
-    let weak = ui.as_weak();
-    std::thread::spawn(move || {
-        check_updates(&weak);
-        BUSY.store(false, Ordering::Relaxed);
-    });
-}
-
-/// Проверка обновлений в фоне (первая — через 10 с после запуска) и кнопка «Обновить» в тосте.
-fn start_updates(ui: &AppWindow) {
-    let weak = ui.as_weak();
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(10));
-        loop {
-            if !crate::update::ENABLED.load(Ordering::Relaxed) {
-                std::thread::sleep(Duration::from_secs(60));
-                continue;
-            }
-            check_updates(&weak);
-            // После отказа по лимиту запросов — когда разрешит GitHub, а не через полчаса.
-            std::thread::sleep(crate::update::next_check());
-        }
-    });
-    ui.global::<App>().on_update_changes(|| {
-        if let Some(r) = UPDATE.with(|u| u.borrow().clone()) {
-            sys::open_url(&crate::update::changes_url(&r.version));
-        }
-    });
-    ui.global::<App>().on_update_install(|| {
-        let Some(r) = UPDATE.with(|u| u.borrow().clone()) else { return };
-        // В релизе нет exe — обновить можно только руками, ведём на страницу.
-        if r.exe.is_none() {
-            sys::open_url(&r.page);
-            return;
-        }
-        with_ctx(|c| c.ui().global::<App>().set_update_busy(true));
-        std::thread::spawn(move || {
-            let res = crate::update::install(&r).and_then(|exe| crate::update::relaunch(&exe));
-            let _ = slint::invoke_from_event_loop(move || match res {
-                // Новая версия ждёт, пока мы закроемся.
-                Ok(()) => quit(),
-                Err(e) => {
-                    log(format!("обновление: {e}"));
-                    with_ctx(|c| {
-                        c.ui().global::<App>().set_update_busy(false);
-                        c.toast(format!("Не удалось обновить: {e}"));
-                    });
-                    sys::open_url(&r.page);
-                }
-            });
-        });
-    });
-}
-
 /// Иконки меню профиля: из кэша сразу, иначе скачиваются в фоне и подставляются, когда готовы.
 fn load_id_icons(ui: &AppWindow) {
     fn apply(ui: &AppWindow, svgs: &crate::yandex_id::Svgs) {
@@ -2045,8 +1954,6 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
         None => retry_assets(&ui),
     }
     load_id_icons(&ui);
-    crate::update::ENABLED.store(cfg.check_updates, Ordering::Relaxed);
-    start_updates(&ui);
 
     crate::api::ALLOW_EXPLICIT.store(cfg.allow_explicit, Ordering::Relaxed);
     let player = Player::spawn(notifier());
@@ -2076,7 +1983,6 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     );
     app.set_discord_on(cfg.discord_enabled);
     app.set_autostart(sys::autostart_enabled());
-    app.set_check_updates(cfg.check_updates);
     app.set_allow_explicit(cfg.allow_explicit);
     app.set_linux(cfg!(target_os = "linux"));
     app.set_translations(crate::i18n::available());
@@ -2757,7 +2663,6 @@ fn install_tray(ui: &AppWindow, player: &Player) {
                 Event::PlayPause => ui.global::<App>().invoke_play_pause(),
                 Event::Prev => p.send(Cmd::Prev),
                 Event::Next => p.send(Cmd::Next),
-                Event::Updates => check_updates_now(&ui),
                 Event::Terms => sys::open_url("https://yandex.ru/legal/music_mobile_agreement/"),
                 Event::Recommendations => sys::open_url("https://music.yandex.ru/legal/recommendations/ru/#music"),
                 Event::Support => sys::open_url(SUPPORT_CHAT),
@@ -3595,8 +3500,6 @@ impl Ctx {
                 self.toast("Скрытые блоки снова на главной");
             }
             "about" => sys::open_url(env!("CARGO_PKG_REPOSITORY")),
-            "update-check" => check_updates_now(&ui),
-            "releases" => sys::open_url(concat!(env!("CARGO_PKG_REPOSITORY"), "/releases")),
             "donate" => sys::open_url(DONATE_URL),
             "discord" => {
                 let on = !app.get_discord_on();
@@ -3613,18 +3516,6 @@ impl Ctx {
                 } else {
                     self.toast("Не удалось изменить автозапуск");
                 }
-            }
-            "check-updates" => {
-                let on = !app.get_check_updates();
-                app.set_check_updates(on);
-                crate::update::ENABLED.store(on, Ordering::Relaxed);
-                if !on {
-                    app.set_update_version(SharedString::new());
-                    UPDATE.with(|u| *u.borrow_mut() = None);
-                }
-                let mut st = self.st.borrow_mut();
-                st.cfg.check_updates = on;
-                st.cfg.save();
             }
             "logout" => self.logout(),
             _ => {}

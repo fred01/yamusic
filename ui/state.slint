@@ -214,19 +214,6 @@ export global App {
     // Значок на месте обложки (тосты повтора и перемешивания); приглушён, когда режим выключен.
     in property <image> toast-icon;
     in property <bool> toast-icon-unset;
-    // Новая версия на GitHub (src/update.rs): пусто — обновлений нет.
-    in property <string> update-version;
-    // Установщик скачивается.
-    in property <bool> update-busy;
-    callback update-install();
-    // «Что изменилось»: сравнение запущенной и новой версии на GitHub.
-    callback update-changes();
-    // «Проверять обновления» в настройках.
-    in property <bool> check-updates: true;
-    // Итог последней проверки обновлений для настроек: пусто — ещё не проверяли.
-    in property <string> update-status;
-    // Проверка не удалась: в настройках ссылка на страницу релизов.
-    in property <bool> update-failed;
     // «Треки 18+» в меню профиля.
     in property <bool> allow-explicit: true;
     // Подсказка у значка «!»: текст дисклеймера рядом с курсором.
