@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build the macOS app bundle with its dedicated 1024px icon.
-# Использование: tools/make_app.sh [--debug] [--yaamp] (по умолчанию release).
+# Использование: tools/make_app.sh [--debug] [--yaamp [--winamp-icon]] (по умолчанию release).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -64,7 +64,14 @@ trap 'rm -rf "$TMP" "$ICONSET"' EXIT
 mkdir -p "$ICONSET"
 if [ "${1:-}" = "--yaamp" ]; then
   ICON="$HOME/Library/Application Support/yamusic-rs/YaAmp/icon.png"
-  if [ ! -f "$ICON" ]; then ICON=icons/yaamp.png; fi
+  if [ "${2:-}" = "--winamp-icon" ]; then
+    ICON=icons/winamp_84127.png
+  elif [ ! -f "$ICON" ]; then
+    ICON=icons/yaamp.png
+  fi
+  if cmp -s "$ICON" icons/winamp_84127.png; then
+    cp icons/winamp_84127.txt "$APP/Contents/Resources/Winamp-Icon.txt"
+  fi
   cp "$ICON" "$TMP/base.png"
 else
   cp packaging/macos/icon.png "$TMP/base.png"

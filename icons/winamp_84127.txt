@@ -1,0 +1,10 @@
+“Winamp” icon by Wallpaperfx
+https://icon-icons.com/icon/winamp/84127
+
+Creative Commons Attribution 4.0 International (CC BY 4.0)
+https://creativecommons.org/licenses/by/4.0/
+
+The original 256 × 256 PNG is included unchanged. The macOS build resizes
+the artwork and packages it as an ICNS file. This license applies to the
+artwork only and does not grant trademark rights. YaAmp is an independent
+project and is not endorsed by Winamp or Wallpaperfx.

@@ -402,6 +402,12 @@ tools/make_app.sh --yaamp
 open target/release/YaAmp.app
 ```
 
+**Золотая молния.** Для личной сборки с этой иконкой выполните `tools/make_app.sh --yaamp --winamp-icon`.
+Флаг имеет приоритет над локальной иконкой. [Winamp](https://icon-icons.com/icon/winamp/84127) — работа
+Wallpaperfx под лицензией [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+[Исходный PNG](icons/winamp_84127.png) сохранён без изменений. При сборке он масштабируется
+и упаковывается в ICNS. [Сведения об авторе и лицензии](icons/winamp_84127.txt) входят в бандл.
+
 **Своя иконка.** Перед сборкой положите квадратный PNG в
 `~/Library/Application Support/yamusic-rs/YaAmp/icon.png`. Команда `tools/make_app.sh --yaamp`
 использует его только для YaAmp. Если файла нет, берётся стандартная иконка.
