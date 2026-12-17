@@ -1,6 +1,6 @@
-> **Personal macOS port:** this branch adds a minimal macOS adapter and a yellow-note
-> app icon to upstream 1.1.5. Apple Silicon playback has been tested locally.
-> See [macOS build instructions](#macos-local-experimental-build) below.
+> **macOS** · [YaAmp для macOS](#yaamp-для-macos) — мини-плеер с поддержкой шкурок Winamp Classic.
+> [Полный клиент](#macos-local-experimental-build) и YaAmp используют общий вход.
+> Обе сборки работают на базе 1.1.9 и не проверяют релизы апстрима.
 > Upstream documentation follows; upstream release downloads do not include this build.
 
 <div align="center">
@@ -375,7 +375,7 @@ sudo pacman -S --needed base-devel alsa-lib fontconfig freetype2 wayland libxkbc
 
 #### macOS (local experimental build)
 
-This branch builds upstream 1.1.5 for macOS without changing the audio engine.
+The full client and YaAmp share an audio engine based on upstream 1.1.9.
 Install Rust 1.92+ and Xcode Command Line Tools, then run:
 
 ```bash
@@ -386,12 +386,46 @@ open "target/release/Яндекс Музыка RS.app"
 
 The default build targets the current Mac. Settings and cache are stored in
 `~/Library/Application Support/yamusic-rs`; downloads go to `~/Music`.
-The OAuth token is stored in the configuration file. This minimal port keeps the
-original window controls; native media keys and Now Playing integration are not
-implemented. Closing the window exits the application; minimize it to keep playing.
+The OAuth token is stored in the configuration file. The full client keeps the
+original window controls and supports macOS media keys and Now Playing. Closing the window exits the application; minimize it to keep playing.
 While the application window is active, Space toggles playback regardless of widget
 focus, including text fields. Holding Space toggles only once; it does not insert spaces.
 The platform adapter and bundle script are adapted from `rnikitin/yamusic-rs`.
+
+#### YaAmp для macOS
+
+Ширина окна по умолчанию — 413 точек. YaAmp использует сохранённый вход в «Яндекс Музыку RS».
+Для первой сборки из исходников выполните в корне репозитория
+
+```bash
+tools/make_app.sh --yaamp
+open target/release/YaAmp.app
+```
+
+Нажмите **PL** и дважды щёлкните по «Моей волне», «Мне нравится» или плейлисту из коллекции.
+Повторное нажатие **PL** скрывает список. За верхнюю полоску можно перетащить окно.
+Кнопка **▶** запускает последний выбранный источник. Когда окно YaAmp активно,
+**пробел** переключает воспроизведение и паузу, в том числе при открытом списке PL.
+Медиаклавиши macOS управляют
+паузой, воспроизведением и переключением треков. Кнопка **↻** переключает повтор списка,
+одного трека и выключение повтора.
+
+**Шкурки Winamp Classic.** Перетащите файл `.wsz` из Finder на окно YaAmp.
+Щёлкните правой кнопкой по плееру и откройте **Skins**, чтобы выбрать установленную
+шкурку или вернуть встроенное оформление **YAAMP**. В том же контекстном меню доступны
+масштабы 100%, 150% и 200%. Музыка при смене оформления продолжает играть.
+
+Копии шкурок хранятся в `~/Library/Application Support/yamusic-rs/YaAmp/skins`.
+Чтобы удалить шкурку, нажмите ⌘⇧G в Finder, вставьте этот путь, переместите ненужный
+файл `.wsz` в Корзину и перезапустите YaAmp. Если активная шкурка удалена,
+плеер откроется во встроенном оформлении.
+
+Импорт поддерживает архивы до 8 МиБ с файлом `MAIN.BMP`. Для кириллицы используется
+системный шрифт. Фигурные окна, эквалайзер и формат Modern `.wal` не поддерживаются.
+
+Громкость, источник, шкурка и масштаб сохраняются отдельно в `~/Library/Application Support/yamusic-rs/yaamp.json`.
+Если вход истёк, войдите в основной клиент и перезапустите YaAmp.
+Для разработки мини-плеер можно открыть командой `cargo run --release -- --yaamp`.
 
 #### Если Skia не скачивается
 

@@ -1,15 +1,16 @@
 #!/bin/bash
 # Build the macOS app bundle with its dedicated 1024px icon.
-# Использование: tools/make_app.sh [--debug] (по умолчанию release).
+# Использование: tools/make_app.sh [--debug] [--yaamp] (по умолчанию release).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 PROFILE=release
 if [ "${1:-}" = "--debug" ]; then
   PROFILE=debug
+  shift
 fi
 
-BUILD_ARGS=()
+BUILD_ARGS=(--locked)
 if [ "$PROFILE" = release ]; then BUILD_ARGS+=(--release); fi
 
 # Сборка бинарника. Три режима:
@@ -19,6 +20,13 @@ if [ "$PROFILE" = release ]; then BUILD_ARGS+=(--release); fi
 VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
 # Имя задаётся один раз в build.rs (APP_NAME): здесь только читаем, чтобы не дублировать.
 NAME=$(sed -n 's/^const APP_NAME: &str = "\(.*\)";/\1/p' build.rs)
+EXE=yamusic-rs
+IDENTIFIER=ru.spolzermod.yamusic-rs
+if [ "${1:-}" = "--yaamp" ]; then
+  NAME=$(sed -n 's/^const MINI_NAME: &str = "\(.*\)";/\1/p' build.rs)
+  EXE="$NAME"
+  IDENTIFIER="$IDENTIFIER.yaamp"
+fi
 APP="target/$PROFILE/$NAME.app"
 
 if [ "${MACOS_UNIVERSAL:-}" = "1" ]; then
@@ -30,31 +38,35 @@ if [ "${MACOS_UNIVERSAL:-}" = "1" ]; then
     echo "Если rustc из Homebrew, он цели не видит: поставьте rustup-тулчейн первым в PATH." >&2
     exit 1
   fi
-  cargo build --locked "${BUILD_ARGS[@]}" --target aarch64-apple-darwin
-  cargo build --locked "${BUILD_ARGS[@]}" --target x86_64-apple-darwin
+  cargo build "${BUILD_ARGS[@]}" --target aarch64-apple-darwin
+  cargo build "${BUILD_ARGS[@]}" --target x86_64-apple-darwin
   BIN="target/$PROFILE/yamusic-rs-universal"
   lipo -create \
     "target/aarch64-apple-darwin/$PROFILE/yamusic-rs" \
     "target/x86_64-apple-darwin/$PROFILE/yamusic-rs" \
     -output "$BIN"
 elif [ -n "${MACOS_TARGET:-}" ]; then
-  cargo build --locked "${BUILD_ARGS[@]}" --target "$MACOS_TARGET"
+  cargo build "${BUILD_ARGS[@]}" --target "$MACOS_TARGET"
   BIN="target/$MACOS_TARGET/$PROFILE/yamusic-rs"
 else
-  cargo build --locked "${BUILD_ARGS[@]}"
+  cargo build "${BUILD_ARGS[@]}"
   BIN="target/$PROFILE/yamusic-rs"
 fi
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN" "$APP/Contents/MacOS/yamusic-rs"
+cp "$BIN" "$APP/Contents/MacOS/$EXE"
 
 # Generate the iconset from the macOS artwork.
 ICONSET="$APP/Contents/Resources/AppIcon.iconset"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP" "$ICONSET"' EXIT
 mkdir -p "$ICONSET"
-cp packaging/macos/icon.png "$TMP/base.png"
+if [ "${1:-}" = "--yaamp" ]; then
+  cp icons/yaamp.png "$TMP/base.png"
+else
+  cp packaging/macos/icon.png "$TMP/base.png"
+fi
 for n in 16 32 64 128 256 512 1024; do
   sips -z "$n" "$n" "$TMP/base.png" --out "$TMP/$n.png" >/dev/null
 done
@@ -80,8 +92,8 @@ cat > "$APP/Contents/Info.plist" <<EOF
 <dict>
 	<key>CFBundleName</key><string>$NAME</string>
 	<key>CFBundleDisplayName</key><string>$NAME</string>
-	<key>CFBundleExecutable</key><string>yamusic-rs</string>
-	<key>CFBundleIdentifier</key><string>ru.spolzermod.yamusic-rs</string>
+	<key>CFBundleExecutable</key><string>$EXE</string>
+	<key>CFBundleIdentifier</key><string>$IDENTIFIER</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
 	<key>CFBundleShortVersionString</key><string>$VERSION</string>
 	<key>CFBundleVersion</key><string>$VERSION</string>

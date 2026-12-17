@@ -364,6 +364,8 @@ impl Ctx {
         }
         let started = self.st.borrow().started;
         app.set_has_track(started && s.track.is_some());
+        #[cfg(target_os = "macos")]
+        crate::mac::now_playing(s.track.as_ref().filter(|_| started), s.playing, s.position, s.duration);
         app.set_playing(s.playing);
         app.set_likes_revision(s.likes_revision);
         app.set_loading(s.loading);
@@ -2433,6 +2435,15 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
         });
         #[cfg(target_os = "linux")]
         install_mpris(&ui, &player);
+        #[cfg(target_os = "macos")]
+        crate::mac::init_media_handler(move |cmd| {
+            let _ = slint::invoke_from_event_loop(move || with_ctx(|c| match cmd {
+                Cmd::PlayPause => c.ui().global::<App>().invoke_play_pause(),
+                Cmd::Resume => c.start(),
+                Cmd::Seek(sec) => { c.player.seek(sec); }
+                other => c.player.send(other),
+            }));
+        });
     }
     // Alt+F4 и закрытие из панели задач: Slint сам только прячет окно, а процесс остаётся жить.
     let weak = ui.as_weak();

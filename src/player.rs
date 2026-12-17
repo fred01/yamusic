@@ -56,6 +56,8 @@ impl Source {
 /// Что играть, когда список закончится.
 #[derive(Clone, Debug)]
 pub enum After {
+    #[cfg(target_os = "macos")]
+    Stop,
     Loop,
     Wave(Source),
 }
@@ -86,6 +88,8 @@ pub struct Shared {
     track_generation: u64,
     seek_request: u64,
     pub duration: f32,
+    #[cfg(target_os = "macos")]
+    pub stream_info: Option<(u64, u32, u16)>,
     pub volume: f32,
     pub repeat: Repeat,
     pub shuffle: bool,
@@ -108,6 +112,8 @@ pub enum Cmd {
     Login(String),
     Logout,
     PlayPause,
+    #[cfg(target_os = "macos")]
+    Pause,
     /// Снять с паузы (если уже играет — ничего не делать).
     Resume,
     Next,
@@ -166,6 +172,10 @@ pub struct Player {
 
 impl Player {
     pub fn spawn(notify: Notify) -> Player {
+        Self::start(notify, true)
+    }
+
+    pub fn start(notify: Notify, preload_wave: bool) -> Player {
         let (tx, rx) = mpsc::channel();
         let shared = Arc::new(Mutex::new(Shared { volume: 0.6, ..Default::default() }));
         let likes: Likes = Default::default();
@@ -173,7 +183,11 @@ impl Player {
         let p = Player { tx: tx.clone(), shared: shared.clone(), likes: likes.clone(), eq: eq.clone() };
         thread::Builder::new()
             .name("audio".into())
-            .spawn(move || Engine::new(tx, shared, likes, notify, eq).run(rx))
+            .spawn(move || {
+                let mut engine = Engine::new(tx, shared, likes, notify, eq);
+                engine.resume_on_login = preload_wave;
+                engine.run(rx)
+            })
             .expect("audio thread");
         p
     }
@@ -201,6 +215,14 @@ impl Player {
         s.seek_request = request;
         s.position = seconds;
         Some(seconds)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn snapshot(&self) -> Shared {
+        let s = self.shared.lock().unwrap();
+        Shared { stream_info: s.stream_info, status: s.status.clone(), uid: s.uid.clone(), playing: s.playing, loading: s.loading,
+            track: s.track.clone(), position: s.position, duration: s.duration, repeat: s.repeat,
+            shuffle: s.shuffle, error: s.error.clone(), ..Default::default() }
     }
 
     pub fn state(&self) -> Shared {
@@ -458,6 +480,7 @@ struct ListPlay {
 }
 
 struct Engine {
+    resume_on_login: bool,
     tx: Sender<Msg>,
     bg: Sender<Job>,
     shared: Arc<Mutex<Shared>>,
@@ -492,6 +515,8 @@ struct Engine {
     source: Source,
     list: Option<ListPlay>,
     queue: VecDeque<Track>,
+    /// Начало очереди до последнего трека, возвращённого по «назад». Сохраняем при обновлении волны.
+    returned: usize,
     history: Vec<Track>,
     current: Option<Track>,
     current_buf: Option<Arc<Buf>>,
@@ -566,6 +591,7 @@ impl Engine {
             })
             .expect("bg thread");
         Engine {
+            resume_on_login: true,
             tx,
             bg,
             shared,
@@ -588,6 +614,7 @@ impl Engine {
             source: Source::Wave,
             list: None,
             queue: VecDeque::new(),
+            returned: 0,
             history: Vec::new(),
             current: None,
             current_buf: None,
@@ -696,6 +723,9 @@ impl Engine {
     /// Пора ли начать кроссфейд: до конца трека осталось его время и следующий трек уже скачан.
     fn crossfade_due(&self) -> bool {
         if self.crossfade.is_zero() || !self.loaded || self.paused || self.fading.is_some() || self.repeat == Repeat::One {
+            return false;
+        }
+        if self.current_buf.as_ref().is_some_and(|buf| !buf.done() || buf.error().is_some()) {
             return false;
         }
         let next_ready = match (self.queue.front(), &self.prefetch) {
@@ -1032,6 +1062,7 @@ impl Engine {
     fn clear_queue(&mut self) {
         self.flush_feedback();
         self.queue.clear();
+        self.returned = 0;
         self.prefetch = None;
         self.prefetching = None;
         self.fetching = false;
@@ -1073,11 +1104,10 @@ impl Engine {
 
     /// Состояние движка → Shared для UI.
     fn sync(&mut self) {
-        let playing = self.loaded && !self.paused && self.sink().map(|s| !s.is_paused()).unwrap_or(false);
         let pos = if self.loaded { self.pos() } else { 0.0 };
         let upcoming: Vec<Track> = self.queue.iter().take(30).cloned().collect();
         let mut s = self.shared.lock().unwrap();
-        s.playing = playing;
+        s.playing = !self.paused && (self.loaded || s.loading);
         if s.seek_request == self.handled_seek || s.track.is_none() {
             s.position = pos;
         }
@@ -1126,19 +1156,7 @@ impl Engine {
             return;
         }
         if self.loaded && !self.paused && self.sink().map(|s| s.empty()).unwrap_or(false) {
-            if self.repeat == Repeat::One && self.current_buf.is_some() {
-                if let Some(l) = &mut self.listen {
-                    l.repeated = true;
-                }
-                self.end_current(None, true, "finish");
-                if self.replay() {
-                    if let Some(t) = self.current.clone() {
-                        self.begin_listen(&t, false);
-                    }
-                    return;
-                }
-            }
-            self.advance(End::Finished);
+            self.finish_track();
             self.sync();
             (self.notify)();
             return;
@@ -1152,6 +1170,28 @@ impl Engine {
             self.was_playing = playing;
             (self.notify)();
         }
+    }
+
+    fn finish_track(&mut self) {
+        if let Some(error) = self.current_buf.as_ref().and_then(|buf| buf.error()) {
+            self.stop_audio();
+            self.on_load_error(error);
+            return;
+        }
+        self.errors_in_row = 0;
+        if self.repeat == Repeat::One && self.current_buf.is_some() {
+            if let Some(l) = &mut self.listen {
+                l.repeated = true;
+            }
+            self.end_current(None, true, "finish");
+            if self.replay() {
+                if let Some(t) = self.current.clone() {
+                    self.begin_listen(&t, false);
+                }
+                return;
+            }
+        }
+        self.advance(End::Finished);
     }
 
     fn replay(&mut self) -> bool {
@@ -1186,6 +1226,7 @@ impl Engine {
                         s.has_plus = acc.has_plus;
                         s.error = None;
                     }
+                    if !self.resume_on_login { return; }
                     self.feedback("radioStarted", None, None);
                     if let Some(api) = self.api.clone() {
                         let tx = self.tx.clone();
@@ -1342,6 +1383,10 @@ impl Engine {
                 let _ = done.send(());
             }
             Cmd::PlayPause if self.paused => self.resume(),
+            #[cfg(target_os = "macos")]
+            Cmd::Pause => {
+                if !self.paused { self.cmd(Cmd::PlayPause); }
+            }
             Cmd::PlayPause => {
                 self.paused = true;
                 if let Some(l) = &mut self.listen {
@@ -1441,6 +1486,7 @@ impl Engine {
                 if i >= self.queue.len() {
                     return;
                 }
+                self.returned = self.returned.saturating_sub(i);
                 let skipped: Vec<Track> = self.queue.drain(..i).collect();
                 self.end_current(Some("skip"), true, "other_track");
                 if let Some(cur) = self.current.take() {
@@ -1456,6 +1502,7 @@ impl Engine {
             Cmd::Repeat(r) => self.repeat = r,
             Cmd::Enqueue { tracks, next } => {
                 if next {
+                    if self.returned > 0 { self.returned += tracks.len(); }
                     for t in tracks.into_iter().rev() {
                         self.queue.push_front(t);
                     }
@@ -1569,9 +1616,22 @@ impl Engine {
     fn start_wave(&mut self, src: Source, fetch: bool) {
         // Пропуск уходит ещё в старую волну: clear_queue отправит его туда.
         self.end_current(Some("skip"), true, "other_track");
+        if let Some(cur) = self.current.take() {
+            self.history.push(cur);
+            self.trim_history();
+        }
+        self.stop_audio();
+        self.current_buf = None;
+        self.gen += 1;
         self.clear_queue();
         self.list = None;
         self.set_source(src);
+        {
+            let mut s = self.sh();
+            s.track = None;
+            s.duration = 0.0;
+            s.loading = true;
+        }
         self.feedback("radioStarted", None, None);
         if fetch {
             self.fetch_batch_with(true);
@@ -1633,6 +1693,7 @@ impl Engine {
         self.merge_reactions(b.liked, Reaction::Like);
         if replace {
             self.queue.clear();
+            self.returned = 0;
             self.prefetch = None;
         }
         // Пакет берётся как есть, как у оригинала: сервер сам решает, что повторить.
@@ -1662,6 +1723,7 @@ impl Engine {
     /// Смена трека. Фидбек «дослушал» и «пропуск» ждёт следующего запроса треков и уходит
     /// вместе с ним, как у оригинала.
     fn advance(&mut self, end: End) {
+        if self.loaded { self.errors_in_row = 0; }
         let (kind, reason) = match end {
             End::Finished => ("trackFinished", "finish"),
             End::Skip => ("skip", "skip"),
@@ -1687,7 +1749,12 @@ impl Engine {
         if self.list.is_some() || self.source.station().is_none() || self.session.is_empty() {
             return;
         }
-        self.queue.retain(|t| t.batch_id.is_empty());
+        let mut prefix = self.returned;
+        self.queue.retain(|t| {
+            if prefix == 0 { return t.batch_id.is_empty(); }
+            prefix -= 1;
+            true
+        });
         if let Some((id, _)) = &self.prefetch {
             if !self.queue.iter().any(|t| t.id == *id) {
                 self.prefetch = None;
@@ -1700,6 +1767,8 @@ impl Engine {
     fn list_finished(&mut self) {
         let Some(l) = self.list.take() else { return };
         match l.after {
+            #[cfg(target_os = "macos")]
+            After::Stop => self.paused = true,
             After::Loop => {
                 let mut all = l.all.clone();
                 if self.shuffle {
@@ -1724,6 +1793,7 @@ impl Engine {
         let wave = self.list.is_none() && self.source.station().is_some();
         let skip_current = !allow && self.current.as_ref().is_some_and(|t| t.explicit);
         if wave {
+            self.returned = 0;
             self.queue.retain(|t| t.batch_id.is_empty());
         }
         if !allow {
@@ -1818,6 +1888,7 @@ impl Engine {
         if !crate::api::allow_explicit() {
             self.queue.retain(|t| !t.explicit);
         }
+        self.returned = self.returned.saturating_sub(1);
         match self.queue.pop_front() {
             Some(t) => {
                 self.current = Some(t);
@@ -1853,6 +1924,7 @@ impl Engine {
             self.end_current(Some("skip"), false, "back_skip");
             if let Some(c) = self.current.take() {
                 self.queue.push_front(c);
+                self.returned += 1;
             }
             self.stop_audio();
             self.current = Some(p);
@@ -1937,6 +2009,11 @@ impl Engine {
             return;
         }
         let fade_in = std::mem::take(&mut self.fade_in);
+        #[cfg(target_os = "macos")]
+        {
+            let kbps = buf.content_length().and_then(|n| n.saturating_mul(8).checked_div(t.duration_ms)).unwrap_or(0);
+            self.sh().stream_info = Some((kbps, src.sample_rate(), src.channels()));
+        }
         let src = self.source(src, fade_in);
         let vol = self.gain();
         let paused = self.paused;
@@ -1954,7 +2031,6 @@ impl Engine {
         self.sh().format = format;
         self.loaded = true;
         self.held_pos = None;
-        self.errors_in_row = 0;
         self.sh().loading = false;
         if let Some(l) = self.listen.as_mut().filter(|_| !paused) {
             l.go();
@@ -2114,6 +2190,82 @@ mod tests {
     use super::*;
     use std::io::Cursor;
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn playlist_end_stops_without_starting_radio() {
+        let mut engine = Engine::new(mpsc::channel().0, Default::default(), Default::default(),
+            Arc::new(|| {}), Default::default());
+        engine.set_source(Source::List { kind: ListKind::Likes, id: "likes".into(), title: "Мне нравится".into() });
+        engine.paused = false;
+        engine.list = Some(ListPlay { deferred: VecDeque::new(), all: Default::default(), after: After::Stop });
+        engine.play_from_queue();
+        assert!(engine.paused && engine.current.is_none() && engine.list.is_none());
+        assert!(!engine.sh().loading);
+        assert!(engine.source.station().is_none());
+    }
+
+    #[test]
+    fn switching_to_wave_releases_playlist_before_resume() {
+        let mut e = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+        e.current = crate::api::parse_track(&serde_json::json!({"id": 7, "title": "track"}));
+        e.sh().track = e.current.clone();
+        e.loaded = true;
+        let gen = e.gen;
+        e.cmd(Cmd::Wave(Source::Wave));
+        e.cmd(Cmd::Resume);
+        e.sync();
+        assert!(!e.loaded && e.current.is_none() && e.gen != gen);
+        let s = e.sh();
+        assert!(s.track.is_none() && s.loading && s.playing);
+    }
+
+    #[test]
+    fn next_track_transition_keeps_playing_unless_paused() {
+        let mut e = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+        e.sh().loading = true;
+        e.paused = false;
+        e.sync();
+        assert!(e.sh().playing);
+        e.paused = true;
+        e.sync();
+        assert!(!e.sh().playing);
+    }
+
+    #[test]
+    fn inserting_next_and_jumping_preserves_wave_history() {
+        let mut e = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+        let track = |id: u32| {
+            let mut t = crate::api::parse_track(&serde_json::json!({"id": id, "title": "track"})).unwrap();
+            t.batch_id = "b".into();
+            t
+        };
+        e.session = "s".into();
+        e.queue = VecDeque::from([track(2), track(3), track(9)]);
+        e.returned = 2;
+        e.cmd(Cmd::Enqueue { tracks: vec![track(1)], next: true });
+        e.play_from_queue();
+        e.refresh_wave();
+        assert_eq!(e.queue.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["2", "3"]);
+        e.queue.extend([track(8), track(9)]);
+        e.cmd(Cmd::Jump(1));
+        assert!(e.queue.is_empty());
+    }
+
+    #[test]
+    fn failed_download_does_not_finish_or_repeat_the_track() {
+        for repeat in [Repeat::Off, Repeat::One] {
+            let mut engine = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+            engine.repeat = repeat;
+            engine.current = crate::api::parse_track(&serde_json::json!({"id": 7, "title": "track"}));
+            engine.current_buf = Some(Buf::failed_for_test());
+            engine.loaded = true;
+            engine.finish_track();
+            assert_eq!(engine.errors_in_row, 1);
+            assert!(engine.history.is_empty());
+            assert!(engine.sh().error.as_ref().unwrap().0.contains("загрузка прервалась"));
+        }
+    }
+
     #[test]
     fn login_retries_after_network_error() {
         let mut e = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
@@ -2135,6 +2287,22 @@ mod tests {
         assert_eq!(account_retry_delay(1), Duration::from_secs(2));
         assert_eq!(account_retry_delay(5), Duration::from_secs(30));
         assert_eq!(account_retry_delay(9), Duration::from_secs(60));
+    }
+
+    #[test]
+    fn wave_skip_keeps_tracks_returned_by_back() {
+        let mut e = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+        let t = |id: u32| {
+            let mut t = crate::api::parse_track(&serde_json::json!({"id": id, "title": "t"})).unwrap();
+            t.batch_id = "b".into();
+            t
+        };
+        e.session = "s".into();
+        e.queue = VecDeque::from([t(2), t(3), t(9)]);
+        e.returned = 2;
+        e.play_from_queue();
+        e.refresh_wave();
+        assert_eq!(e.queue.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["3"]);
     }
 
     #[test]

@@ -1887,6 +1887,12 @@ impl Api {
         Ok((pl, tracks))
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn saved_playlists(&self, uid: &str) -> Res<Vec<Playlist>> {
+        let v = self.get(&format!("/users/{uid}/likes/playlists"), &[])?;
+        Ok(v.as_array().into_iter().flatten().filter_map(|x| parse_playlist(x.get("playlist")?)).collect())
+    }
+
     pub fn playlists(&self, uid: &str) -> Res<Vec<Playlist>> {
         let v = self.get(&format!("/users/{uid}/playlists/list"), &[])?;
         Ok(v.as_array().map(|a| a.iter().filter_map(parse_playlist).collect()).unwrap_or_default())
@@ -2167,7 +2173,7 @@ impl Api {
     /// Аудио с байта `from`. Соединение живёт не дольше `STREAM_TIMEOUT`: зависшее
     /// загрузчик переоткроет с того места, где оборвалось.
     pub fn open_from(&self, url: &str, from: u64) -> Res<reqwest::blocking::Response> {
-        let mut req = self.http.get(url).timeout(STREAM_TIMEOUT);
+        let mut req = self.http.get(url).header(reqwest::header::ACCEPT_ENCODING, "identity").timeout(STREAM_TIMEOUT);
         if from > 0 {
             req = req.header(reqwest::header::RANGE, format!("bytes={from}-"));
         }

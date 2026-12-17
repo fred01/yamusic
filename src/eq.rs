@@ -34,6 +34,8 @@ pub const PRESETS: [(&str, [f32; 10]); 19] = [
 
 /// Настройки, общие для UI и аудиопотока.
 pub struct EqParams {
+    #[cfg(target_os = "macos")]
+    pub monitor: std::sync::OnceLock<Arc<std::sync::Mutex<[f32; 512]>>>,
     on: AtomicBool,
     preamp: AtomicU32,
     gains: [AtomicU32; 10],
@@ -43,6 +45,8 @@ pub struct EqParams {
 impl Default for EqParams {
     fn default() -> Self {
         EqParams {
+            #[cfg(target_os = "macos")]
+            monitor: Default::default(),
             on: AtomicBool::new(false),
             preamp: AtomicU32::new(1.0f32.to_bits()),
             gains: Default::default(),
@@ -136,11 +140,16 @@ pub struct Eq<S> {
     state: Vec<[[f32; 4]; 10]>,
     ch: usize,
     count: u32,
+    #[cfg(target_os = "macos")]
+    block: Option<Box<[f32; 512]>>,
 }
 
 impl<S: Source<Item = f32>> Eq<S> {
     pub fn new(inner: S, params: Arc<EqParams>) -> Self {
-        let mut eq = Eq { inner, params, version: 0, on: false, preamp: Ramp::new(1.0), frame: 0, bands: Vec::new(), state: Vec::new(), ch: 0, count: 0 };
+        let mut eq = Eq {
+            #[cfg(target_os = "macos")]
+            block: params.monitor.get().map(|_| Box::new([0.; 512])),
+            inner, params, version: 0, on: false, preamp: Ramp::new(1.0), frame: 0, bands: Vec::new(), state: Vec::new(), ch: 0, count: 0 };
         eq.refresh();
         // Новый трек начинает с уже установленного значения, без рампы.
         eq.preamp = Ramp::new(f32::from_bits(eq.params.preamp.load(Ordering::Relaxed)));
@@ -188,6 +197,16 @@ impl<S: Source<Item = f32>> Iterator for Eq<S> {
         self.ch = (self.ch + 1) % channels;
         if ch == 0 {
             self.frame += 1;
+            #[cfg(target_os = "macos")]
+            if let Some(block) = self.block.as_mut() {
+                let i = (self.frame as usize - 1) % block.len();
+                block[i] = x;
+                if i + 1 == block.len() {
+                    if let Ok(mut out) = self.params.monitor.get().unwrap().try_lock() {
+                        *out = **block;
+                    }
+                }
+            }
         }
         if !self.on {
             return Some(x);

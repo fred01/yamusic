@@ -1,0 +1,219 @@
+import { Classic } from "classic.slint";
+// Компактный плеер macOS.
+component Key inherits Rectangle {
+    in property <string> label;
+    in property <bool> lit;
+    in property <length> size: 14px;
+    callback hit;
+    width: 34px; height: 28px;
+    background: #090b17;
+    Rectangle {
+        width: parent.width - 2px; height: parent.height - 2px; x: 0px; y: 0px;
+        background: touch.pressed ? #55596a : #e4ebf1;
+        Rectangle {
+            x: 2px; y: 2px; width: parent.width - 2px; height: parent.height - 2px;
+            background: #646979;
+            Rectangle {
+                width: parent.width - 2px; height: parent.height - 2px; x: 0px; y: 0px;
+                background: root.lit ? #282d35 : @linear-gradient(170deg,#c6cfdb,#929bb2);
+            }
+        }
+    }
+    Text { text: root.label; color: root.lit ? #54ff42 : #222639; font-size: root.size; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
+    touch := TouchArea { clicked => {root.hit();} }
+}
+component Stripe inherits Rectangle {
+    in property <string> caption;
+    height: 16px;
+    for n in 4: Rectangle { y: 1px + n*4px; height: 2px; background: @linear-gradient(90deg,#a17843,#ffe3a4,#c7934c,#fff3af,#aa8146); }
+    Rectangle {
+        width: cap.preferred-width + 16px; background: #292939;
+        cap := Text { text: root.caption; font-size: 12px; font-weight: 900; letter-spacing: 2px; color: #e5e7ef; horizontal-alignment: center; }
+    }
+}
+component Rail inherits Rectangle {
+    in property <float> fraction;
+    in property <bool> volume;
+    callback adjust(float);
+    height: 15px;
+    background: #151620;
+    border-width: 2px; border-color: #575969;
+    if volume: Rectangle { x: 2px; y: 3px; height: 9px; width: (parent.width - 4px)*root.fraction; background: @linear-gradient(90deg,#10bd44,#eada17,#ed7614); }
+    Rectangle { x: 2px + (parent.width - self.width - 4px)*root.fraction; width: root.volume ? 18px : 41px;
+        y: 2px; height: 11px; background: @linear-gradient(180deg,#fff4bf,#d9a458,#93652b);
+        for n in 3: Rectangle { x: parent.width/2 - 4px + n*4px; width: 1px; height: 8px; background: #553b22; }
+    }
+    TouchArea {
+        moved => { if self.pressed { root.adjust(clamp(self.mouse-x/self.width,0,1)); } }
+        clicked => {root.adjust(clamp(self.mouse-x/self.width,0,1));}
+    }
+}
+export component AmpWindow inherits Window {
+    no-frame: true;
+    in property <string> brand;
+    title: brand;
+    in-out property <int> zoom: 150;
+    in property <int> generation;
+    in property <string> skin-name;
+    in property <[string]> installed;
+    in property <[color]> palette;
+    in property <[color]> spectrum;
+    callback select-skin(string);
+    property <string> warning;
+    callback warn(string);
+    warn(msg) => { warning = msg; }
+    Timer { running: root.warning != ""; interval: 4s; triggered => {root.warning = "";} }
+    property <bool> themed: face.width > 0;
+    width: round(275 * zoom / 100) * 1px;
+    height: round((expanded ? 276 : 116) * zoom / 100) * 1px;
+
+    background: #161724;
+    in property <image> face;
+    in property <image> caption-strip;
+    in property <image> transport;
+    in property <image> digits;
+    in property <image> status-strip;
+    in property <image> position-strip;
+    in property <image> volume-strip;
+    in property <image> switches;
+    in property <image> frame;
+    in property <image> stereo;
+    in property <image> balance;
+    in property <image> letters;
+    in property <color> ink;
+    in property <string> bitrate;
+    in property <string> khz;
+    in property <int> channels;
+    in property <[int]> glyphs;
+    in property <[int]> time-digits;
+    in-out property <bool> expanded;
+    in property <string> clock: "00:00";
+    in property <string> song;
+    in property <string> source;
+    in property <bool> playing;
+    in property <bool> mix;
+    in property <int> repeat-mode;
+    in property <float> progress;
+    in property <float> level;
+    in property <[int]> bars;
+    in property <[string]> rows;
+    in property <int> active;
+    callback action(string);
+    callback choose(int);
+    callback seek(float);
+    callback volume(float);
+    if !themed: Rectangle {
+        x: 0px; y: 0px; width: 413px; height: root.expanded ? 414px : 174px;
+        transform-origin: {x: 0px, y: 0px};
+        transform-scale-x: root.zoom / 150 * 100%; transform-scale-y: root.zoom / 150 * 100%;
+        Rectangle {
+            x: 1px; y: 1px; width: 411px; height: 172px;
+            background: @linear-gradient(135deg,#505267,#242436,#3d3e53);
+            border-width: 2px; border-color: #797b91;
+            Stripe { x: 10px; y: 7px; width: 345px; caption: root.title; }
+            TouchArea { x: 0px; y: 0px; width: 355px; height: 26px; pointer-event(event) => { if event.kind == PointerEventKind.down && event.button == PointerEventButton.left { root.action("drag"); } } }
+            Key { x: 360px; y: 6px; width: 19px; height: 18px; label: "−"; hit => {root.action("min");} }
+            Key { x: 382px; y: 6px; width: 19px; height: 18px; label: "×"; hit => {root.action("close");} }
+            Rectangle {
+                x: 13px; y: 31px; width: 139px; height: 67px;
+                background: #060b0b; border-width: 2px; border-color: #151622;
+                Text { x: 8px; y: 12px; text: root.playing ? "▶" : "Ⅱ"; color: #45fa27; font-size: 14px; }
+                Text { x: 29px; y: 1px; text: root.clock; font-family: "Menlo"; font-size: 33px; color: #4bff32; }
+                for v[i] in root.bars: Rectangle { x: 10px + i*6px; y: 61px - self.height; width: 5px; height: v*1.45px; background: @linear-gradient(0deg,#17d82a,#cafa15,#ff6a18); }
+            }
+            Rectangle {
+                x: 161px; y: 31px; width: 236px; height: 27px;
+                background: #070c0c; clip: true;
+                marquee := Text { x: 4px - (self.preferred-width > 229px ? parent.offset : 0px); width: self.preferred-width; text: root.song; font-family: "Menlo"; font-size: 15px; color: #47ff34; }
+                property <length> offset;
+                Timer { interval: 60ms; running: marquee.preferred-width > 229px;
+                    triggered => { parent.offset = parent.offset > marquee.preferred-width + 8px ? -230px : parent.offset + 2px; }
+                }
+            }
+            Text { x: 163px; y: 61px; width: 160px; text: root.source; overflow: elide; font-size: 12px; color: #dbdeec; }
+            Text { x: 341px; y: 60px; text: "STEREO"; font-weight: 800; font-size: 12px; color: root.playing ? #4cfc23 : #868699; }
+            Rail { x: 161px; y: 82px; width: 175px; volume: true; fraction: root.level; adjust(v) => {root.volume(v);} }
+            Key { x: 345px; y: 79px; width: 52px; height: 21px; size: 11px; label: "▪ PL"; lit: root.expanded; hit => {root.expanded = !root.expanded;} }
+            Rail { x: 13px; y: 106px; width: 384px; fraction: root.progress; adjust(v) => {root.seek(v);} }
+            for label[i] in ["|◀","▶","Ⅱ","■","▶|"]: Key { x: 13px + i*35px; y: 131px; label: label; hit => {root.action(["prev","play","pause","stop","next"][i]);} }
+            Key { x: 201px; y: 131px; label: "▲"; hit => {root.expanded = !root.expanded;} }
+            Key { x: 247px; y: 134px; height: 22px; width: 86px; label: "SHUFFLE"; size: 11px; lit: root.mix; hit => {root.action("shuffle");} }
+            Key { x: 334px; y: 134px; height: 22px; width: 36px; label: root.repeat-mode == 2 ? "↻1" : "↻"; lit: root.repeat-mode != 0; hit => {root.action("repeat");} }
+            Text { x: 379px; y: 128px; text: "ϟ"; font-size: 26px; font-weight: 900; color: #ffbd42; }
+        }
+        if root.expanded: Rectangle {
+            x: 1px; y: 174px; width: 411px; height: 239px; background: #353649; border-width: 2px; border-color: #797b91;
+            Stripe { x: 12px; y: 8px; width: 387px; caption: "PLAYLIST"; }
+            Rectangle { x: 13px; y: 32px; width: 385px; height: 194px; background: #050707; clip: true;
+                Flickable { content-width: self.width; content-height: max(self.height,root.rows.length*24px);
+                    for title[i] in root.rows: Rectangle {
+                        x: 0px; y: i*24px; height: 24px; width: 385px;
+                        background: root.active == i ? #13148a : hover.has-hover ? #282939 : transparent;
+                        Text { x: 6px; width: 370px; text: (i < 9 ? "0" : "") + (i+1) + ".  " + title; color: root.active == i ? white : #40ff26; font-size: 15px; overflow: elide; vertical-alignment: center; }
+                        hover := TouchArea { double-clicked => {root.choose(i);} }
+                    }
+                }
+            }
+        }
+    }
+    if themed: Classic {
+        x: 0px; y: 0px;
+        transform-origin: {x: 0px, y: 0px};
+        transform-scale-x: root.zoom * 1%; transform-scale-y: root.zoom * 1%;
+        face: root.face;
+        caption-strip: root.caption-strip;
+        transport: root.transport;
+        digits: root.digits;
+        status-strip: root.status-strip;
+        position-strip: root.position-strip;
+        volume-strip: root.volume-strip;
+        switches: root.switches;
+        frame: root.frame;
+        stereo: root.stereo;
+        balance: root.balance;
+        letters: root.letters;
+        ink: root.ink;
+        bitrate: root.bitrate;
+        khz: root.khz;
+        channels: root.channels;
+        glyphs: root.glyphs;
+        time-digits: root.time-digits;
+        palette: root.palette;
+        spectrum: root.spectrum;
+        clock: root.clock;
+        song: root.song;
+        playing: root.playing;
+        mix: root.mix;
+        repeat-mode: root.repeat-mode;
+        progress: root.progress;
+        level: root.level;
+        bars: root.bars;
+        rows: root.rows;
+        active: root.active;
+        expanded <=> root.expanded;
+        action(name) => {root.action(name);}
+        seek(v) => {root.seek(v);}
+        volume(v) => {root.volume(v);}
+        choose(i) => {root.choose(i);}
+    }
+    if warning != "": Rectangle {
+        y: 0px; height: 23px; background: #171720;
+        Text {text: root.warning; color: #ffda00; font-size: 12px; horizontal-alignment: center; vertical-alignment: center;}
+    }
+    ContextMenuArea {
+        Menu {
+            Menu {
+                title: "Skins";
+                MenuItem { title: (root.skin-name == "" ? "✓ " : "") + root.brand; activated => { root.select-skin(""); } }
+                for name in root.installed: MenuItem {
+                    title: (root.skin-name == name ? "✓ " : "") + name;
+                    activated => {root.select-skin(name);}
+                }
+            }
+            for factor in [100,150,200]: MenuItem {
+                title: (root.zoom == factor ? "✓ " : "") + factor + "%";
+                activated => {root.zoom = factor;}
+            }
+        }
+    }
+}
