@@ -1,4 +1,5 @@
 //! Мини-плеер для macOS.
+pub(crate) mod cache;
 mod skins;
 struct Row {
     id: String,
@@ -189,7 +190,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let drop_file = skins::setup(&ui, &settings);
     ui.set_brand(env!("MINI_NAME").to_uppercase().into());
     ui.set_level(settings.volume.clamp(0., 1.));
-    let player = Player::start(Arc::new(|| {}), false);
+    let player = Player::start(Arc::new(|| {}), true);
     let samples = Arc::new(Mutex::new([0.; 512]));
     let _ = player.eq.monitor.set(samples.clone());
     player.send(Cmd::Volume(ui.get_level()));

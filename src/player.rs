@@ -172,10 +172,10 @@ pub struct Player {
 
 impl Player {
     pub fn spawn(notify: Notify) -> Player {
-        Self::start(notify, true)
+        Self::start(notify, false)
     }
 
-    pub fn start(notify: Notify, preload_wave: bool) -> Player {
+    pub fn start(notify: Notify, yaamp: bool) -> Player {
         let (tx, rx) = mpsc::channel();
         let shared = Arc::new(Mutex::new(Shared { volume: 0.6, ..Default::default() }));
         let likes: Likes = Default::default();
@@ -185,7 +185,9 @@ impl Player {
             .name("audio".into())
             .spawn(move || {
                 let mut engine = Engine::new(tx, shared, likes, notify, eq);
-                engine.resume_on_login = preload_wave;
+                engine.resume_on_login = !yaamp;
+                #[cfg(target_os = "macos")]
+                if yaamp { engine.wave_cache = crate::yaamp::cache::WaveCache::start(); }
                 engine.run(rx)
             })
             .expect("audio thread");
@@ -481,6 +483,8 @@ struct ListPlay {
 
 struct Engine {
     resume_on_login: bool,
+    #[cfg(target_os = "macos")]
+    wave_cache: Option<crate::yaamp::cache::WaveCache>,
     tx: Sender<Msg>,
     bg: Sender<Job>,
     shared: Arc<Mutex<Shared>>,
@@ -592,6 +596,8 @@ impl Engine {
             .expect("bg thread");
         Engine {
             resume_on_login: true,
+            #[cfg(target_os = "macos")]
+            wave_cache: None,
             tx,
             bg,
             shared,
@@ -1104,6 +1110,12 @@ impl Engine {
 
     /// Состояние движка → Shared для UI.
     fn sync(&mut self) {
+        #[cfg(target_os = "macos")]
+        if self.loaded && !self.paused && self.source == Source::Wave {
+            if let (Some(cache), Some(track), Some(buf)) = (&mut self.wave_cache, &self.current, &self.current_buf) {
+                cache.playing(self.gen, track, buf);
+            }
+        }
         let pos = if self.loaded { self.pos() } else { 0.0 };
         let upcoming: Vec<Track> = self.queue.iter().take(30).cloned().collect();
         let mut s = self.shared.lock().unwrap();
