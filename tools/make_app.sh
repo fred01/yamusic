@@ -63,7 +63,9 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP" "$ICONSET"' EXIT
 mkdir -p "$ICONSET"
 if [ "${1:-}" = "--yaamp" ]; then
-  cp icons/yaamp.png "$TMP/base.png"
+  ICON="$HOME/Library/Application Support/yamusic-rs/YaAmp/icon.png"
+  if [ ! -f "$ICON" ]; then ICON=icons/yaamp.png; fi
+  cp "$ICON" "$TMP/base.png"
 else
   cp packaging/macos/icon.png "$TMP/base.png"
 fi
